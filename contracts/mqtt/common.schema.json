@@ -65,7 +65,7 @@
           "maximum": 60000
         },
         "ammo_left": {
-          "description": "null = unlimited.",
+          "description": "null = unlimited. A refill, not a counter: the robot reloads its magazine to this value only when the value differs from the previous desired document; re-delivery of the same value does not refill.",
           "type": ["integer", "null"],
           "minimum": 0
         },

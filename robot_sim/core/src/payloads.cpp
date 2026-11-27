@@ -22,6 +22,7 @@ json reported_payload(const ReportedFields& f, int64_t ts_ms) {
   for (const auto& e : f.errors) {
     json item = {{"code", e.code}};
     if (!e.detail.empty()) item["detail"] = e.detail.substr(0, 256);
+    if (e.version) item["version"] = *e.version;
     errors.push_back(item);
   }
   return {

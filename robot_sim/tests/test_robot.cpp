@@ -92,6 +92,7 @@ TEST_F(RobotTest, RejectedDesiredKeepsVersionAndAddsError) {
   ASSERT_EQ(r["errors"].size(), 1u);
   EXPECT_EQ(r["errors"][0]["code"], "DESIRED_REJECTED");
   EXPECT_EQ(r["errors"][0]["detail"], "version 6: fire/target are not accepted on the control plane");
+  EXPECT_EQ(r["errors"][0]["version"], 6);
   EXPECT_TRUE(on("evt/fire").empty());
   EXPECT_EQ(turret.shots_fired(), 0u);
 }

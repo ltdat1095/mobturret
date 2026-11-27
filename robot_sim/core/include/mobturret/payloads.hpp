@@ -15,6 +15,7 @@ namespace mobturret {
 struct ErrorEntry {
   std::string code;  // common.schema.json error_code
   std::string detail;
+  std::optional<int64_t> version;  // DESIRED_REJECTED: rejected desired version
 };
 
 // status: ONLINE (with ts) or OFFLINE. The LWT is OFFLINE without ts.

@@ -44,10 +44,13 @@ class DesiredState {
   const std::optional<Desired>& applied() const { return applied_; }
   // Latest unresolved rejection ("version N: reason"); cleared by the next apply.
   const std::optional<std::string>& rejection() const { return rejection_; }
+  // Version of that rejected document, when it could be read.
+  std::optional<int64_t> rejected_version() const { return rejected_version_; }
 
  private:
   std::optional<Desired> applied_;
   std::optional<std::string> rejection_;
+  std::optional<int64_t> rejected_version_;
 };
 
 }  // namespace mobturret

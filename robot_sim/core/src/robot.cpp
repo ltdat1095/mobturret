@@ -134,8 +134,9 @@ void Robot::tick() {
 std::vector<ErrorEntry> Robot::errors_locked() const {
   std::vector<ErrorEntry> out;
   for (const auto& f : kFaults)
-    if (reading_.fault_flags & f.bit) out.push_back({f.code, fault_detail(f.bit, reading_)});
-  if (desired_.rejection()) out.push_back({"DESIRED_REJECTED", *desired_.rejection()});
+    if (reading_.fault_flags & f.bit) out.push_back({f.code, fault_detail(f.bit, reading_), std::nullopt});
+  if (desired_.rejection())
+    out.push_back({"DESIRED_REJECTED", *desired_.rejection(), desired_.rejected_version()});
   return out;
 }
 

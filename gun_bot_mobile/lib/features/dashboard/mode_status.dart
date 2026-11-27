@@ -22,14 +22,19 @@ class ModeStatus {
   bool get isPending => pendingVersion != null;
 }
 
-/// Pending until `reported.version_applied >= version` (design.md §3.2.1).
+/// Pending until `reported.version_applied >= version` (design.md §3.2.1),
+/// or until the robot reports that it rejected that version (or a newer one).
 ///
 /// [local] covers the gap between the PATCH response and the next GET; the
 /// turret's own `desired.version` covers changes made before this screen
 /// opened (or from another device).
 ModeStatus modeStatus(Turret turret, PendingModeChange? local) {
-  final applied = turret.reported?.versionApplied ?? 0;
   final reported = turret.reported?.mode;
+  var applied = turret.reported?.versionApplied ?? 0;
+  for (final e in turret.reported?.errors ?? const <RobotError>[]) {
+    final v = e.version;
+    if (e.code == 'DESIRED_REJECTED' && v != null && v > applied) applied = v;
+  }
   if (local != null && applied < local.version) {
     return ModeStatus(
       reported: reported,

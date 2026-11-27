@@ -25,6 +25,7 @@ paths:
       summary: Liveness probe
       security: []
       responses:
+        default: { $ref: "#/components/responses/Unexpected" }
         "200":
           description: OK
           content:
@@ -42,6 +43,7 @@ paths:
       description: Edges and robots cache this to verify tokens offline (design.md §3.6).
       security: []
       responses:
+        default: { $ref: "#/components/responses/Unexpected" }
         "200":
           description: JWK Set
           content:
@@ -58,6 +60,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/Credentials" }
       responses:
+        default: { $ref: "#/components/responses/Unexpected" }
         "201":
           description: Created
           content:
@@ -85,6 +88,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/Credentials" }
       responses:
+        default: { $ref: "#/components/responses/Unexpected" }
         "200":
           description: Token issued
           content:
@@ -97,6 +101,7 @@ paths:
     get:
       summary: Current user
       responses:
+        default: { $ref: "#/components/responses/Unexpected" }
         "200":
           description: OK
           content:
@@ -124,6 +129,7 @@ paths:
                 robot_id: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
                 claim_code: { type: string, minLength: 8, maxLength: 64 }
       responses:
+        default: { $ref: "#/components/responses/Unexpected" }
         "200":
           description: Claimed
           content:
@@ -146,6 +152,7 @@ paths:
     get:
       summary: Robots owned by the calling user
       responses:
+        default: { $ref: "#/components/responses/Unexpected" }
         "200":
           description: OK
           content:
@@ -166,6 +173,7 @@ paths:
     get:
       summary: Full view of one owned robot
       responses:
+        default: { $ref: "#/components/responses/Unexpected" }
         "200":
           description: OK
           content:
@@ -199,6 +207,7 @@ paths:
                 armed: { type: boolean }
                 config: { $ref: "../mqtt/common.schema.json#/$defs/config" }
       responses:
+        default: { $ref: "#/components/responses/Unexpected" }
         "202":
           description: Accepted and published
           content:
@@ -225,6 +234,9 @@ components:
       name: robot_id
       in: path
       required: true
+      description: >-
+        A value that is not a UUID is treated like an unknown robot:
+        404 NOT_FOUND, never 400.
       schema: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
 
   responses:
@@ -243,6 +255,13 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    Unexpected:
+      description: >-
+        Any other failure, e.g. 500 INTERNAL or 503 while a dependency
+        (DynamoDB, broker) is down. Always the Error envelope.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
 
   schemas:
     Credentials:
@@ -251,7 +270,14 @@ components:
       required: [email, password]
       properties:
         email: { type: string, format: email, maxLength: 254 }
-        password: { type: string, minLength: 8, maxLength: 128 }
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: >-
+            Up to 128 characters. Servers must not hash it with bare bcrypt
+            (bcrypt ignores bytes past 72); pre-hash it (Phase 1 server:
+            bcrypt over base64(SHA-256(password))).
 
     Token:
       type: object
@@ -278,7 +304,11 @@ components:
       properties:
         robot_id: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
         status: { enum: [ONLINE, OFFLINE] }
-        last_seen_ms: { $ref: "../mqtt/common.schema.json#/$defs/ts_ms" }
+        last_seen_ms:
+          description: >-
+            Server receive time of the robot's last message, not counting
+            retained messages replayed on (re)subscribe. Absent if never seen.
+          $ref: "../mqtt/common.schema.json#/$defs/ts_ms"
         mode:
           description: reported.mode, if any report has been received
           $ref: "../mqtt/common.schema.json#/$defs/mode"
@@ -291,7 +321,11 @@ components:
       properties:
         robot_id: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
         status: { enum: [ONLINE, OFFLINE] }
-        last_seen_ms: { $ref: "../mqtt/common.schema.json#/$defs/ts_ms" }
+        last_seen_ms:
+          description: >-
+            Server receive time of the robot's last message, not counting
+            retained messages replayed on (re)subscribe. Absent if never seen.
+          $ref: "../mqtt/common.schema.json#/$defs/ts_ms"
         firmware_version: { type: string }
         desired: { $ref: "../mqtt/state-desired.schema.json" }
         reported:

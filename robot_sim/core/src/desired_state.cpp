@@ -103,10 +103,12 @@ DesiredState::Result DesiredState::offer(const std::string& payload) {
   json j = json::parse(payload, nullptr, /*allow_exceptions=*/false);
   if (j.is_discarded() || !j.is_object()) {
     rejection_ = "version ?: payload is not a JSON object";
+    rejected_version_.reset();
     return Result::REJECTED;
   }
   if (!j.contains("version") || !j["version"].is_number_integer() || j["version"].get<int64_t>() < 1) {
     rejection_ = "version ?: version missing or invalid";
+    rejected_version_.reset();
     return Result::REJECTED;
   }
   const int64_t version = j["version"].get<int64_t>();
@@ -116,9 +118,11 @@ DesiredState::Result DesiredState::offer(const std::string& payload) {
     applied_ = parse(j, version);
   } catch (const std::invalid_argument& e) {
     rejection_ = "version " + std::to_string(version) + ": " + e.what();
+    rejected_version_ = version;
     return Result::REJECTED;
   }
   rejection_.reset();
+  rejected_version_.reset();
   return Result::APPLIED;
 }
 

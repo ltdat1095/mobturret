@@ -96,8 +96,9 @@ var reportedRule = object(map[string]rule{
 	"ammo_left":             nullable(integer(0, math.MaxInt64)),
 	"cooldown_remaining_ms": integer(0, math.MaxInt64),
 	"errors": array(-1, object(map[string]rule{
-		"code":   enum(errorCodes...),
-		"detail": str(0, 256),
+		"code":    enum(errorCodes...),
+		"detail":  str(0, 256),
+		"version": integer(1, math.MaxInt64),
 	}, "code")),
 	"firmware_version": str(1, 64),
 }, "v", "ts_ms", "version_applied", "mode", "armed", "controller", "errors", "firmware_version")

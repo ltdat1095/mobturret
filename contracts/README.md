@@ -44,8 +44,33 @@ Topic semantics (who publishes, QoS, retained) live in
 - **No fire / target on the control plane.** There is deliberately no
   schema for them; `invalid/state-desired.fire-command.json` keeps it
   that way (`design.md` §3.1).
+- **`rules.ammo_left` is a refill.** The robot sets its magazine to
+  that value only when it differs from the previously applied
+  desired document. Republishing the same value (retained
+  redelivery, a `config` change) does not refill; `reported.ammo_left`
+  and `evt/fire.ammo_left` are the live count.
+- **`telemetry.fault_flags` bits:** 0 `BATTERY_LOW`, 1 `OVERTEMP`,
+  2 `SERVO_FAULT`, 3 `STALL`; others reserved. Each set bit also
+  appears in `reported.errors[]` with the same code.
+- **Rejected desired documents** show up as a `DESIRED_REJECTED`
+  entry in `reported.errors[]`, with `version` when the robot could
+  read it. `version_applied` stays unchanged.
 - **Units follow repo conventions** (`../CLAUDE.md`): centi-degrees,
   ms, mV, °C, raw SCSCL positions.
+
+## Claim QR code
+
+The QR on each robot (and the `CLAIM_QR` line printed by
+`server/cmd/provision`) is a compact JSON object, UTF-8, no
+whitespace required:
+
+```json
+{"robot_id":"<uuid>","claim_code":"<26 chars, A-Z2-7>"}
+```
+
+Readers take `robot_id` and `claim_code` and ignore unknown keys;
+those two fields are the body of `POST /turrets/claim`
+(`http/openapi.yaml`).
 
 ## Validate
 

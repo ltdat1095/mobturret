@@ -28,7 +28,12 @@
         "required": ["code"],
         "properties": {
           "code": { "$ref": "common.schema.json#/$defs/error_code" },
-          "detail": { "type": "string", "maxLength": 256 }
+          "detail": { "type": "string", "maxLength": 256 },
+          "version": {
+            "description": "DESIRED_REJECTED only: the rejected desired `version`, when the robot could read it. Lets a client stop waiting for that version.",
+            "type": "integer",
+            "minimum": 1
+          }
         }
       }
     },

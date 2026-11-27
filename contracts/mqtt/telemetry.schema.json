@@ -14,7 +14,7 @@
     "batt_mv": { "type": "integer", "minimum": 0, "maximum": 65535 },
     "temp_c": { "type": "integer", "minimum": -128, "maximum": 127 },
     "fault_flags": {
-      "description": "u32 bitfield, same bit meanings as the M33 telemetry (bit layout defined in IPC.md when it lands; 0 = healthy).",
+      "description": "u32 bitfield; 0 = healthy. bit 0 BATTERY_LOW, bit 1 OVERTEMP, bit 2 SERVO_FAULT, bit 3 STALL; other bits reserved (0). Bits 0-7 match the u8 flags of IPC.md MSG_TELEMETRY.",
       "type": "integer",
       "minimum": 0,
       "maximum": 4294967295

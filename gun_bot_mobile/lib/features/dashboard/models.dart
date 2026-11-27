@@ -146,17 +146,21 @@ class ReportedState {
 }
 
 class RobotError {
-  const RobotError({required this.code, this.detail});
+  const RobotError({required this.code, this.detail, this.version});
 
   factory RobotError.fromJson(Map<String, dynamic> json) => RobotError(
     code: json['code'] as String,
     detail: json['detail'] as String?,
+    version: json['version'] as int?,
   );
 
   /// `common.schema.json#/$defs/error_code`; kept as a string so a newer
   /// code still shows up instead of failing the whole response.
   final String code;
   final String? detail;
+
+  /// `DESIRED_REJECTED` only: the desired version the robot rejected.
+  final int? version;
 }
 
 /// `telemetry.schema.json`.

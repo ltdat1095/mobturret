@@ -11,6 +11,7 @@ Turret turret({
   required int desiredVersion,
   int? applied,
   Mode mode = Mode.safe,
+  int? rejectedVersion,
 }) => Turret.fromJson({
   'robot_id': robotA,
   'status': 'ONLINE',
@@ -29,7 +30,10 @@ Turret turret({
       'mode': mode.wire,
       'armed': false,
       'controller': 'none',
-      'errors': <Object>[],
+      'errors': <Object>[
+        if (rejectedVersion != null)
+          {'code': 'DESIRED_REJECTED', 'version': rejectedVersion},
+      ],
       'firmware_version': 'x',
     },
 });
@@ -44,6 +48,13 @@ Future<void> flush(WidgetTester tester) async {
 
 void main() {
   group('modeStatus', () {
+    test('robot rejected the pending version → not pending', () {
+      final s = modeStatus(
+        turret(desiredVersion: 4, applied: 3, rejectedVersion: 4),
+        const PendingModeChange(Mode.manual, 4),
+      );
+      expect(s.isPending, isFalse);
+    });
     test('in sync', () {
       final s = modeStatus(turret(desiredVersion: 3, applied: 3), null);
       expect(s.isPending, isFalse);

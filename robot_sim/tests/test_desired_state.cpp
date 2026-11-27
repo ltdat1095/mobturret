@@ -88,6 +88,7 @@ TEST(DesiredState, RejectionDetailNamesVersionAndClearsOnApply) {
   DesiredState s;
   EXPECT_EQ(s.offer(desired(8, "TURBO")), R::REJECTED);
   EXPECT_EQ(*s.rejection(), "version 8: unknown mode TURBO");
+  EXPECT_EQ(s.rejected_version(), 8);
   EXPECT_EQ(s.offer(desired(8, "TURBO")), R::REJECTED);  // retained redelivery: same answer
   EXPECT_EQ(s.offer(desired(9, "SAFE", false)), R::APPLIED);
   EXPECT_FALSE(s.rejection());
