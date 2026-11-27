@@ -4,7 +4,9 @@
 fault injection, multi-instance), verified against a real Mosquitto
 with `e2e/run.sh`. Server-side parts of the M4/M5 "Done when" lines
 (`GET /turrets/{id}`, owners) are checked once the Go server joins
-(M8).
+(M8). **P2-M3 (robot side):** TLS + client certificate for AWS IoT
+Core, verified with `e2e/run.sh --tls` against an mTLS Mosquitto that
+mirrors IoT Core's identity rules (not yet against real IoT Core — P2-M4).
 
 Real-robot bring-up (`gun_bot_controller/` on the A55, RPMsg to the
 M33) is **deferred** while the M33 RPMsg link is blocked. `robot_sim`
@@ -72,7 +74,7 @@ back, `cloud_bridge` = `core/` + a real `TurretBackend` + its own
 | `core/.../robot.hpp` | The coordinator; thread-safe; unit tested without a broker |
 | `core/.../control_plane.hpp` | Paho MQTT client |
 | `sim/.../sim_turret.hpp` | `SimTurret` + fault injection |
-| `apps/robot_sim/` | `main()` (flags/env, wiring, loop) + `Console` |
+| `apps/robot_sim/` | `main()` (wiring, loop), `config` (flags/env → `ControlPlaneConfig`, unit tested), `Console` |
 
 Threading: the main loop (50 ms) runs `ControlPlane::poll()` (reconnect,
 deliver queued desired payloads) and `Robot::tick()`. The console runs
@@ -180,8 +182,8 @@ robot_sim/
 ├── core/                    # reusable control-plane library
 ├── sim/                     # SimTurret + fault injection
 ├── apps/robot_sim/          # main(), Console
-├── tests/                   # GoogleTest: DesiredState (+ contracts/ examples), RuleEnforcer, SimTurret, Robot
-├── e2e/                     # test broker (same ACL) + run.sh scenario + capture validator
+├── tests/                   # GoogleTest: DesiredState (+ contracts/ examples), RuleEnforcer, SimTurret, Robot, config
+├── e2e/                     # test brokers (password + mTLS, same ACL) + run.sh scenario + capture validator
 └── docker/Dockerfile        # Ubuntu 22.04: dev / build (+ ctest) / runtime stages
 ```
 
@@ -201,19 +203,79 @@ docker build --target dev -t robot_sim-dev -f robot_sim/docker/Dockerfile robot_
 MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/repo" -w /repo/robot_sim robot_sim-dev \
   sh -c "cmake --preset=debug && cmake --build --preset=debug && ctest --preset=debug"
 
-# full M4/M5 scenario + contract validation of captured payloads
-bash robot_sim/e2e/run.sh            # SKIP_BUILD=1 to reuse robot_sim:dev, --keep to leave it up
+# full M4/M5 scenario + ACL check + contract validation of captured payloads
+bash robot_sim/e2e/run.sh            # SKIP_BUILD=1 to reuse the image, --keep to leave it up
+# same over mutual TLS (P2-M3) + negative TLS cases
+bash robot_sim/e2e/run.sh --tls      # IMAGE=<tag> to use another image tag than robot_sim:dev
 ```
 
 Root compose (service `robot-sim`, context `./robot_sim`,
 `docker/Dockerfile`, entrypoint = `robot_sim`, env `ROBOT_ID`,
-`BROKER_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD`; flags override env):
+`BROKER_URL` (default `tcp://mosquitto:1883`), `MQTT_USERNAME`,
+`MQTT_PASSWORD`, `MQTT_CA_FILE`, `MQTT_CERT_FILE`, `MQTT_KEY_FILE`;
+flags override env):
 
 ```bash
 docker compose up -d dynamodb mosquitto server
 docker compose run --rm robot-sim                       # creds from env
 docker compose run --rm robot-sim --faults battery_low  # extra flags
+
+# AWS IoT Core (cert/key from `cmd/provision --iot`, in server/secrets/;
+# MSYS_NO_PATHCONV stops Git Bash rewriting the /secrets paths)
+MSYS_NO_PATHCONV=1 BROKER_URL=ssl://<ats-endpoint>:8883 \
+  MQTT_CERT_FILE=/secrets/<id>.crt MQTT_KEY_FILE=/secrets/<id>.key \
+  docker compose --profile sim run --rm -v "$(pwd -W)/server/secrets:/secrets:ro" robot-sim
 ```
+
+### TLS / AWS IoT Core
+
+- `--broker ssl://host:8883` (or `mqtts://`, rewritten to `ssl://`
+  for paho) turns TLS on. The broker certificate chain **and host
+  name** are verified; SNI is sent (paho sets it; IoT Core needs it).
+  CA bundle: `--ca`, else the system trust store (`ca-certificates`
+  in the runtime image — contains Amazon Root CA 1, which IoT Core
+  ATS endpoints chain to). Minimum TLS 1.2: paho 1.3.9 on OpenSSL 3
+  ignores its `ssl_version` option, so the floor is OpenSSL's default
+  on Ubuntu 22.04 (TLS 1.2; the TLS e2e checks a TLS 1.1-only server
+  is refused).
+- `--cert` + `--key` (PEM, both or neither) = mutual TLS. Then **no
+  username / password is sent** (a warning is logged if they are set);
+  identity is the certificate. Without a cert, `ssl://` works with
+  username / password (server-authenticated TLS).
+- MQTT client id is always `robot_id` — IoT Core's policy requires
+  client id = thing name = `robot_id`.
+- Startup errors (exit 2): `--cert` without `--key` or vice versa;
+  `--ca/--cert/--key` with a `tcp://` URL; a given file missing,
+  unreadable or empty. A cert/key that does not match, or a broker
+  that fails verification, is a connect failure (logged as `TLS: …`,
+  retried every 2 s).
+
+IoT Core compatibility (checked against the AWS docs, 2026-11):
+
+| Topic | IoT Core | robot_sim |
+|---|---|---|
+| MQTT version | 3.1.1 and 5 | MQTT 5 (unchanged); v5 gives PUBACK reason codes instead of IoT's MQTT 3 disconnect-on-error |
+| QoS | 0 and 1 only | 0 / 1 only |
+| Keep-alive | 30–1200 s; 1–29 treated as 30 | **30 s** (was 10 s; same for Mosquitto) |
+| Retained messages | supported; needs `iot:RetainPublish` on the topic; **at most 1 retained publish/s per topic** (not adjustable) | `reported` is retained at 1 Hz *plus on change*, so bursts (desired + periodic in the same second, fire) can be throttled; the next 1 Hz refresh carries the latest state (≤ ~1 s lag) |
+| Retained on subscribe | only for an **exact** topic filter, never via wildcards | robot subscribes the exact `turret/{id}/state/desired` |
+| LWT | supported, **Will Retain honoured**; needs `iot:Publish` + `iot:RetainPublish` on the will topic | retained LWT kept as is; server's lifecycle `disconnected` event is the backstop (LWT order is not guaranteed on reconnect) |
+| Client id | = thing name (policy); a 2nd connection with the same id kicks the first; max 1 CONNECT/s per client id | client id = `robot_id`; reconnect retry is 2 s |
+| Clean start / session | supported | clean start, no session (state re-derived from retained desired) |
+
+Run the TLS e2e: `bash robot_sim/e2e/run.sh --tls`. It uses
+`e2e/docker-compose.tls.yml` (project `rse2etls`, host port 18883):
+`certgen` writes a throw-away CA, broker cert and one client cert per
+identity (CN = robot id, or `server` for the authority) into a compose
+volume, removed on teardown — nothing on the host or in git. The
+Mosquitto listener (`e2e/mosquitto/mosquitto-tls.conf`) has
+`require_certificate true` + `use_identity_as_username true` and the
+same ACL file as the password broker. On top of the full M4/M5
+scenario it checks: no client cert → refused; CN=`server` cert from
+another CA → refused; sim with the wrong CA rejects the broker and
+never comes ONLINE; TLS 1.1-only server refused; startup errors. Not
+mirrored: IoT Core rejects a CONNECT whose client id ≠ thing name;
+Mosquitto only applies the ACL by CN.
 
 Native Linux / WSL2:
 
@@ -229,9 +291,12 @@ Multiple robots: run several instances with different `--robot-id`.
 | Flag | Env | Default |
 |---|---|---|
 | `--robot-id` | `ROBOT_ID` | required, lowercase UUID |
-| `--broker` | `BROKER_URL` | `tcp://localhost:1883` |
-| `--username` | `MQTT_USERNAME` | robot id |
-| `--password` | `MQTT_PASSWORD` | none |
+| `--broker` | `BROKER_URL` | `tcp://localhost:1883`; `ssl://` / `mqtts://` = TLS |
+| `--username` | `MQTT_USERNAME` | robot id; not sent with `--cert` |
+| `--password` | `MQTT_PASSWORD` | none; not sent with `--cert` |
+| `--ca` | `MQTT_CA_FILE` | system trust store (TLS only) |
+| `--cert` | `MQTT_CERT_FILE` | none (TLS only, needs `--key`) |
+| `--key` | `MQTT_KEY_FILE` | none (TLS only, needs `--cert`) |
 | `--telemetry-hz` | `TELEMETRY_HZ` | 2 (desired `config.telemetry_hz` wins) |
 | `--slew-cdeg-s` | `SLEW_CDEG_S` | 3000 |
 | `--faults` | `FAULTS` | none; e.g. `battery_low,servo_fault:2` |
@@ -239,8 +304,9 @@ Multiple robots: run several instances with different `--robot-id`.
 | `--log-level` | `LOG_LEVEL` | info |
 
 `firmware_version` = `robot_sim-<project version>`. Credentials come
-from the M3 provisioning script and are **never committed** (the e2e
-broker generates throwaway ones per run, in-container).
+from the M3 provisioning script (certificates: `cmd/provision --iot`)
+and are **never committed** (the e2e brokers generate throwaway
+passwords / certificates per run, in-container).
 
 ## Related docs
 

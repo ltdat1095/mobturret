@@ -1,0 +1,48 @@
+# mTLS variant of the robot_sim test stack (PLAN.md P2-M3; not the root compose).
+#   e2e/run.sh --tls                    automated scenario over mTLS + negative cases
+#   docker compose -f e2e/docker-compose.tls.yml run --rm robot-sim   manual console
+# The broker mirrors AWS IoT Core's identity rules (client cert required,
+# identity = cert CN = robot_id). `certgen` writes a throw-away PKI into
+# the `certs` volume before the broker starts (nothing on the host);
+# TLS_CNS lists the client identities, set by run.sh.
+name: rse2etls
+
+services:
+  certgen:
+    image: ${IMAGE:-robot_sim:dev}  # any image with openssl; the sim image has it (ca-certificates)
+    entrypoint: ["sh", "/e2e/mosquitto/gen-certs.sh"]
+    command: ${TLS_CNS:-server a1b2c3d4-0000-4000-8000-00000000000a}
+    volumes:
+      - ./mosquitto:/e2e/mosquitto:ro
+      - certs:/certs
+
+  mosquitto-tls:
+    image: eclipse-mosquitto:2
+    container_name: rse2etls-broker
+    entrypoint: ["sh", "/mosquitto/config/start-tls.sh"]
+    depends_on:
+      certgen:
+        condition: service_completed_successfully
+    volumes:
+      - ./mosquitto:/mosquitto/config:ro
+      - certs:/certs:ro
+    ports:
+      - "18883:8883"
+
+  robot-sim:
+    profiles: ["manual"]
+    image: ${IMAGE:-robot_sim:dev}
+    stdin_open: true
+    tty: true
+    depends_on: [mosquitto-tls]
+    volumes:
+      - certs:/certs:ro
+    environment:
+      ROBOT_ID: ${ROBOT_ID:-a1b2c3d4-0000-4000-8000-00000000000a}
+      BROKER_URL: ssl://mosquitto-tls:8883
+      MQTT_CA_FILE: /certs/ca.crt
+      MQTT_CERT_FILE: /certs/${ROBOT_ID:-a1b2c3d4-0000-4000-8000-00000000000a}.crt
+      MQTT_KEY_FILE: /certs/${ROBOT_ID:-a1b2c3d4-0000-4000-8000-00000000000a}.key
+
+volumes:
+  certs:

@@ -18,11 +18,12 @@ RUN cmake --preset=release \
     && cmake --build --preset=release \
     && ctest --preset=release
 
-# --- runtime ---
+# --- runtime --- (ca-certificates = system trust store for ssl:// without --ca;
+# it includes Amazon Root CA 1, which AWS IoT Core ATS endpoints chain to)
 FROM ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libpaho-mqttpp3-1 libpaho-mqtt1.3 libspdlog1 \
+        libpaho-mqttpp3-1 libpaho-mqtt1.3 libspdlog1 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/build/release/apps/robot_sim/robot_sim /usr/local/bin/robot_sim
 ENTRYPOINT ["robot_sim"]

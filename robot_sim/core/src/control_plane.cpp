@@ -48,6 +48,17 @@ struct ControlPlane::Impl {
                  .will(std::move(lwt));
     if (!cfg.username.empty()) b.user_name(cfg.username);
     if (!cfg.password.empty()) b.password(cfg.password);
+    if (cfg.broker_url.rfind("ssl://", 0) == 0) {
+      // TLS version: paho 1.3.9 built against OpenSSL >= 1.1 ignores
+      // ssl_version; the floor is OpenSSL's default (TLS 1.2 on Ubuntu 22.04).
+      auto ssl = mqtt::ssl_options_builder()
+                     .enable_server_cert_auth(true)  // verify the broker's chain
+                     .verify(true)                   // and that it matches the host name
+                     .error_handler([](const std::string& msg) { spdlog::warn("TLS: {}", msg); });
+      if (!cfg.ca_file.empty()) ssl.trust_store(cfg.ca_file);  // else the system store
+      if (!cfg.cert_file.empty()) ssl.key_store(cfg.cert_file).private_key(cfg.key_file);
+      b.ssl(ssl.finalize());
+    }
     return b.finalize();
   }
 

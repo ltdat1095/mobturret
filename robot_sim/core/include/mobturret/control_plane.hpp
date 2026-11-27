@@ -16,11 +16,14 @@
 namespace mobturret {
 
 struct ControlPlaneConfig {
-  std::string broker_url;  // tcp://host:1883
-  std::string robot_id;    // also the MQTT client id
-  std::string username;    // Phase 1: = robot_id
+  std::string broker_url;  // tcp://host:1883, or ssl://host:8883 (TLS, server cert + host name verified)
+  std::string robot_id;    // also the MQTT client id (IoT Core: = thing name)
+  std::string username;    // Phase 1: = robot_id; empty with a client cert
   std::string password;
-  int keepalive_s = 10;
+  std::string ca_file;     // ssl:// only; empty = system trust store
+  std::string cert_file;   // ssl:// only; client cert + key (mTLS), both or neither
+  std::string key_file;
+  int keepalive_s = 30;    // AWS IoT Core minimum (it treats 1..29 as 30)
   int retry_s = 2;
 };
 
