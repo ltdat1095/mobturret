@@ -90,24 +90,36 @@ console.
 Each milestone ends with something runnable. Mark the box only when
 the milestone is verified end-to-end, not when the code is written.
 
+**Status 2026-11-27** (merged on `mobturret/design-revision-robot-sim`):
+
+| Milestone | State | Evidence |
+|---|---|---|
+| M1 | ✅ verified, except `flutter run` on an emulator | compose up: DynamoDB `:8181`, Mosquitto `:1883`, server `/healthz` 200; Flutter scaffold builds (web, debug APK) |
+| M2 | ✅ verified (CI pending → M8) | Go integration tests vs DynamoDB Local; e2e signup/login |
+| M3 | ✅ verified | Go integration tests vs DynamoDB Local + Mosquitto (ACL, LWT, 24 concurrent PATCHes); e2e |
+| M4 | ✅ verified with the real server | e2e: real server ⇄ Mosquitto ⇄ `robot_sim` — claim, desired v1→v4 applied (~0.6 s visible via API), kill → OFFLINE via LWT (~0.5 s), offline PATCH converges on restart |
+| M5 | ✅ verified (`robot_sim/e2e`, broker-only) | console fire rules, faults, two instances; "different owners" not yet run through the server |
+| M6, M7 | 🟡 implemented, verified only against an in-process fake API | 24 Flutter tests; not yet run on an emulator against the real server |
+| M8 | ⬜ not started | — |
+
 #### M1 — Local dev environment
 
-- [ ] `docker-compose.yml` at repo root: DynamoDB Local on **port 8181** (no admin UI)
+- [x] `docker-compose.yml` at repo root: DynamoDB Local on **port 8181** (no admin UI)
       + **Mosquitto** on **port 1883** (dev; per-robot username/password,
       ACL restricting each robot to `turret/{its_id}/#`)
-- [ ] Go module under `server/cmd/server` — **Gin** HTTP framework,
+- [x] Go module under `server/cmd/server` — **Gin** HTTP framework,
       **Viper** for config (`.env`), **Zap** for logging, **Wire**
       for DI, **`gin-contrib/cors`** for CORS, **`google/uuid`** for
       user_id + request_id (full module layout + locked deps in
       `server/CLAUDE.md`)
-- [ ] `robot_sim/` CMake skeleton (`core/`, `sim/`, `apps/robot_sim/`,
+- [x] `robot_sim/` CMake skeleton (`core/`, `sim/`, `apps/robot_sim/`,
       `tests/`) + Docker build image; `robot-sim` compose service
-- [ ] `contracts/`: JSON Schema for the robot MQTT payloads
+- [x] `contracts/`: JSON Schema for the robot MQTT payloads
       (`design.md` §3.2.1) + OpenAPI for the M2/M3 REST API — the
       shared contract server, `robot_sim` and app are tested against
-- [ ] `gun_bot_mobile/` initialized with `flutter create` and
+- [x] `gun_bot_mobile/` initialized with `flutter create` and
       feature-first layout (`lib/features/{auth,dashboard,control,gallery}`)
-- [ ] Each subproject's `CLAUDE.md` updated with setup steps for
+- [x] Each subproject's `CLAUDE.md` updated with setup steps for
       Phase 1 (separate from the MobTurret-overview CLAUDE.md)
 
 **Done when:** `docker compose up` brings up DynamoDB Local on
@@ -117,14 +129,14 @@ emulator.
 
 #### M2 — Local server: auth
 
-- [ ] `Users` DynamoDB table (schema per `design.md` §5.1.1)
-- [ ] `POST /auth/signup` — create user (bcrypt-hashed password)
-- [ ] `POST /auth/login` — issue **ES256** JWT (24 h TTL), private key
+- [x] `Users` DynamoDB table (schema per `design.md` §5.1.1)
+- [x] `POST /auth/signup` — create user (bcrypt-hashed password)
+- [x] `POST /auth/login` — issue **ES256** JWT (24 h TTL), private key
       from `JWT_PRIVATE_KEY_FILE`; public key served at
       `GET /.well-known/jwks.json` (edges/robots verify offline later —
       `design.md` §3.6)
-- [ ] `GET /auth/me` — verify middleware reads JWT
-- [ ] Unit tests against DynamoDB Local container
+- [x] `GET /auth/me` — verify middleware reads JWT
+- [x] Unit tests against DynamoDB Local container
 
 **Done when:** `curl POST /auth/signup` → 201, `curl POST /auth/login`
 → 200 + token, `curl GET /auth/me` with token → 200, without token →
@@ -132,18 +144,18 @@ emulator.
 
 #### M3 — Local server: robot state + registration
 
-- [ ] `Turrets` DynamoDB table (schema per `design.md` §5.1.2)
-- [ ] Provisioning script: create `robot_id` (UUID) + Mosquitto
+- [x] `Turrets` DynamoDB table (schema per `design.md` §5.1.2)
+- [x] Provisioning script: create `robot_id` (UUID) + Mosquitto
       credentials + claim code (store only `claim_code_hash`)
-- [ ] `POST /turrets/claim {robot_id, claim_code}` — binds the robot
+- [x] `POST /turrets/claim {robot_id, claim_code}` — binds the robot
       to the calling user (knowing `robot_id` alone is not enough)
-- [ ] `GET /turrets` — list robots owned by the current user
-- [ ] `GET /turrets/{id}` — single-robot view (status from LWT,
+- [x] `GET /turrets` — list robots owned by the current user
+- [x] `GET /turrets/{id}` — single-robot view (status from LWT,
       last_seen, desired, reported, last telemetry)
-- [ ] `PATCH /turrets/{id}/desired {mode?, armed?, config?}` — server
+- [x] `PATCH /turrets/{id}/desired {mode?, armed?, config?}` — server
       bumps `version`, persists, publishes retained
       `turret/{id}/state/desired`
-- [ ] Server MQTT client (authority): subscribes
+- [x] Server MQTT client (authority): subscribes
       `turret/+/state/reported`, `turret/+/telemetry`,
       `turret/+/status`; updates `Turrets` (latest value only)
 
@@ -154,22 +166,22 @@ the test client flips `status` to `OFFLINE` via LWT.
 
 #### M4 — `robot_sim`: control plane
 
-- [ ] `core/ControlPlane`: Paho MQTT C++, one connection, LWT
+- [x] `core/ControlPlane`: Paho MQTT C++, one connection, LWT
       `turret/{id}/status=OFFLINE`, publishes `ONLINE` (retained) on
       connect, auto-reconnect
-- [ ] `core/DesiredState`: subscribe `state/desired`; apply only a
+- [x] `core/DesiredState`: subscribe `state/desired`; apply only a
       newer `version`; publish `state/reported` (on change + 1 Hz)
       with the applied `version`
-- [ ] `core/RuleEnforcer`: mode, `armed`, cooldown, ammo; refuses
+- [x] `core/RuleEnforcer`: mode, `armed`, cooldown, ammo; refuses
       fire unless `armed` and mode allows; never takes fire/target
       from MQTT
-- [ ] `core/TelemetryPub`: `turret/{id}/telemetry` at
+- [x] `core/TelemetryPub`: `turret/{id}/telemetry` at
       `TELEMETRY_HZ` from `TurretBackend::read()`
-- [ ] `sim/SimTurret`: slew-limited yaw/pitch, battery drain,
+- [x] `sim/SimTurret`: slew-limited yaw/pitch, battery drain,
       temperature, 250 ms fire cooldown (defaults in
       `robot_sim/CLAUDE.md`)
-- [ ] Payloads validated against `contracts/` in unit tests
-- [ ] Config via flags/env: `robot_id`, `broker_url`, credentials
+- [x] Payloads validated against `contracts/` in unit tests
+- [x] Config via flags/env: `robot_id`, `broker_url`, credentials
 
 **Done when:** with broker + server up,
 `PATCH /turrets/{id}/desired {mode: SAFE}` is applied by `robot_sim`
@@ -179,14 +191,14 @@ via LWT; restarting it converges to the latest desired state.
 
 #### M5 — `robot_sim`: console, faults, multi-instance
 
-- [ ] Local console: `target`, `fire`, `estop` (stand-in for the
+- [x] Local console: `target`, `fire`, `estop` (stand-in for the
       Phase 3 data channel); `evt/fire` published on each shot
-- [ ] Fault injection: `disconnect <sec>`, `battery_low`, `overtemp`,
+- [x] Fault injection: `disconnect <sec>`, `battery_low`, `overtemp`,
       `servo_fault <id>`, `stall` → telemetry flags, `evt/alert`,
       `reported.errors`
-- [ ] Multiple instances (`robot-sim-1..4` compose services, distinct
+- [x] Multiple instances (`robot-sim-1..4` compose services, distinct
       `robot_id`s) — groundwork for Phase 6
-- [ ] GoogleTest coverage for DesiredState, RuleEnforcer, SimTurret
+- [x] GoogleTest coverage for DesiredState, RuleEnforcer, SimTurret
 
 **Done when:** `fire` while `armed=false` is refused and while
 `armed=true` respects cooldown/ammo; `disconnect 10` shows
