@@ -3,10 +3,15 @@ module mobturret/server
 go 1.27.4
 
 require (
+	github.com/aws/aws-lambda-go v1.55.1
 	github.com/aws/aws-sdk-go-v2 v1.48.1
 	github.com/aws/aws-sdk-go-v2/config v1.33.22
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.4
 	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.74.2
+	github.com/aws/aws-sdk-go-v2/service/iot v1.84.13
+	github.com/aws/aws-sdk-go-v2/service/iotdataplane v1.42.7
+	github.com/aws/aws-sdk-go-v2/service/ssm v1.84.1
+	github.com/awslabs/aws-lambda-go-api-proxy v0.16.2
 	github.com/eclipse/paho.golang v0.24.0
 	github.com/gin-contrib/cors v1.7.11
 	github.com/gin-gonic/gin v1.12.0

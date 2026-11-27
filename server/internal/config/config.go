@@ -38,6 +38,16 @@ type Config struct {
 	// Used only by cmd/devinit and cmd/provision (dev Mosquitto credentials).
 	MosquittoPasswdFile string
 	MosquittoReloadCmd  string
+
+	// Phase 2 (Lambda + IoT Core).
+	// JWTPrivateKeySSMParam, if set, names an SSM SecureString holding the
+	// PEM; it replaces JWTPrivateKeyFile.
+	JWTPrivateKeySSMParam string
+	// Publisher of desired documents: "mqtt" (Mosquitto) or "iot" (IoT Data
+	// Plane, Lambda).
+	Publisher       string
+	IoTDataEndpoint string // https://<prefix>-ats.iot.<region>.amazonaws.com
+	IoTRobotPolicy  string // cmd/provision --iot only
 }
 
 var defaults = map[string]any{
@@ -59,6 +69,11 @@ var defaults = map[string]any{
 	"MQTT_CLIENT_ID":         "mobturret-server",
 	"MOSQUITTO_PASSWD_FILE":  "../docker/mosquitto/config/passwd",
 	"MOSQUITTO_RELOAD_CMD":   "docker compose -f ../docker-compose.yml kill -s SIGHUP mosquitto",
+
+	"JWT_PRIVATE_KEY_SSM_PARAM": "",
+	"PUBLISHER":                 "mqtt",
+	"IOT_DATA_ENDPOINT":         "",
+	"IOT_ROBOT_POLICY":          "",
 }
 
 // Load reads envFile if it exists (a missing file is fine: in Docker and on
@@ -110,5 +125,10 @@ func Load(envFile string) (Config, error) {
 		MQTTClientID:         v.GetString("MQTT_CLIENT_ID"),
 		MosquittoPasswdFile:  v.GetString("MOSQUITTO_PASSWD_FILE"),
 		MosquittoReloadCmd:   v.GetString("MOSQUITTO_RELOAD_CMD"),
+
+		JWTPrivateKeySSMParam: v.GetString("JWT_PRIVATE_KEY_SSM_PARAM"),
+		Publisher:             v.GetString("PUBLISHER"),
+		IoTDataEndpoint:       v.GetString("IOT_DATA_ENDPOINT"),
+		IoTRobotPolicy:        v.GetString("IOT_ROBOT_POLICY"),
 	}, nil
 }
