@@ -191,12 +191,40 @@ func (s *Service) PatchDesired(ctx context.Context, userID, robotID string, p De
 		if err != nil {
 			return 0, err
 		}
-		if err := s.pub.PublishDesired(ctx, robotID, next); err != nil {
-			// Persisted but not on the wire: the next PATCH publishes a
-			// newer full document.
+		if err := s.publishNewest(ctx, robotID, next); err != nil {
+			// Persisted but maybe not on the wire: the next PATCH publishes
+			// a newer full document.
 			return 0, fmt.Errorf("desired v%d persisted but not published: %w", next.Version, err)
 		}
 		return next.Version, nil
 	}
 	return 0, errors.New("desired update: too many concurrent writers")
+}
+
+// maxRepublish bounds the re-read loop in publishNewest.
+const maxRepublish = 5
+
+// publishNewest publishes d, then re-reads the robot and republishes the
+// stored document while it is newer than the last one published. The
+// in-process lock does not order publishes of other processes (Lambda
+// instances): a delayed publish of v5 may reach the broker after another
+// process published v6. Every writer re-reading after its own publish makes
+// the last retained publish carry the newest version.
+func (s *Service) publishNewest(ctx context.Context, robotID string, d payload.Desired) error {
+	for i := 0; ; i++ {
+		if err := s.pub.PublishDesired(ctx, robotID, d); err != nil {
+			return err
+		}
+		if i == maxRepublish {
+			return nil
+		}
+		t, err := s.repo.GetTurret(ctx, robotID)
+		if err != nil {
+			return fmt.Errorf("re-read after publishing v%d: %w", d.Version, err)
+		}
+		if t.Desired.Version <= d.Version {
+			return nil
+		}
+		d = t.Desired
+	}
 }
