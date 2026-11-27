@@ -1,0 +1,73 @@
+// Robot = the control-plane logic of one turret: desired -> rules ->
+// backend, and backend readings -> reported / telemetry / events.
+// Transport-agnostic (publishes through a callback) so it is unit
+// testable and reusable by the real cloud_bridge. Thread-safe.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <string>
+
+#include "mobturret/desired_state.hpp"
+#include "mobturret/payloads.hpp"
+#include "mobturret/rule_enforcer.hpp"
+#include "mobturret/telemetry_pub.hpp"
+#include "mobturret/turret_backend.hpp"
+
+namespace mobturret {
+
+struct RobotConfig {
+  std::string firmware_version;          // e.g. "robot_sim-0.1.0"
+  double telemetry_hz = 2.0;             // used while desired.config.telemetry_hz is absent
+  std::optional<uint32_t> initial_ammo;  // nullopt = unlimited
+};
+
+class Robot {
+ public:
+  // (subtopic under turret/{id}/, payload, qos, retain) -> true if handed to the broker.
+  using Publish = std::function<bool(const std::string&, const std::string&, int, bool)>;
+  using Clock = std::function<int64_t()>;  // monotonic milliseconds
+
+  Robot(RobotConfig cfg, TurretBackend& backend, Publish publish, Clock now_ms);
+
+  // Control plane (from MQTT).
+  void on_connected();  // publishes reported right away
+  void on_desired(const std::string& payload);
+
+  // Real-time plane (Phase 1: local console). Each fire() call emits one evt/fire.
+  struct FireResult {
+    uint32_t shot_seq;
+    std::optional<RefuseReason> refused;  // nullopt = FIRED
+  };
+  FireResult fire(uint16_t duration_ms);
+  bool target(int16_t yaw_cdeg, int16_t pitch_cdeg);  // false = ignored (mode / e-stop)
+  void estop();
+
+  // Call periodically (e.g. every 50 ms): fault alerts, telemetry, 1 Hz reported.
+  void tick();
+
+  std::string describe();  // one-line state summary for the console
+
+ private:
+  std::vector<ErrorEntry> errors_locked() const;
+  void publish_reported_locked(bool force);
+
+  std::mutex m_;
+  RobotConfig cfg_;
+  TurretBackend& backend_;
+  Publish publish_;
+  Clock now_ms_;
+
+  DesiredState desired_;
+  RuleEnforcer rules_;
+  TelemetryPub telemetry_;
+  TurretReading reading_;
+  uint32_t alerted_flags_ = 0;  // fault bits whose start was already alerted
+  uint32_t shot_seq_ = 0;
+  std::string reported_key_;    // last published reported, minus ts / cooldown
+  std::optional<int64_t> reported_ms_;
+};
+
+}  // namespace mobturret
