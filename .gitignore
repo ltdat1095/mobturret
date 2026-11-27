@@ -173,3 +173,6 @@ $RECYCLE.BIN/
 secrets/
 credentials.json
 service-account*.json
+
+# Claude Code agent worktrees
+.claude/worktrees/

@@ -1,0 +1,79 @@
+# MobTurret CI (PLAN.md M8): contracts, unit tests per subproject, then the
+# full local stack end-to-end (server + Mosquitto + DynamoDB Local + robot_sim).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [mobturret/m33-firmware-working-snapshot]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install jsonschema referencing openapi-spec-validator pyyaml
+      - run: python -I contracts/tools/validate.py contracts
+
+  server:
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: server } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: server/go.mod, cache-dependency-path: server/go.sum }
+      - run: go vet ./...
+      - run: go test ./...
+
+  robot_sim:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # The `build` stage compiles and runs ctest; the contracts/ fixture
+      # tests run in the e2e job, where the repo is mounted.
+      - run: docker build --target build -f robot_sim/docker/Dockerfile robot_sim
+
+  mobile:
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: gun_bot_mobile } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, flutter-version: 3.50.1, cache: true }
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  e2e:
+    needs: [contracts, server, robot_sim]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: server/go.mod, cache-dependency-path: server/go.sum }
+      - name: End-to-end scenario
+        run: bash scripts/e2e.sh
+      - name: robot_sim unit tests incl. contracts/ fixtures
+        run: |
+          docker build --target dev -t robot_sim-dev -f robot_sim/docker/Dockerfile robot_sim
+          docker run --rm -v "$PWD:/repo" -w /repo/robot_sim robot_sim-dev \
+            sh -c "cmake --preset=debug && cmake --build --preset=debug && ctest --preset=debug --output-on-failure"
+      - name: Server integration tests (stack from the e2e step)
+        working-directory: server
+        run: MT_INTEGRATION=1 go test -count=1 ./...
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail 200
+      - name: Tear down
+        if: always()
+        run: docker compose down -v

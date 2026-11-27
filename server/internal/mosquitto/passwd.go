@@ -96,6 +96,13 @@ func rewrite(path, username, newLine string) error {
 		tmp.Close()
 		return err
 	}
+	// CreateTemp makes the file 0600; the broker container runs as another
+	// uid (mosquitto, 1883) and must read it on Linux hosts. Dev-only file
+	// of PBKDF2 hashes, gitignored.
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
