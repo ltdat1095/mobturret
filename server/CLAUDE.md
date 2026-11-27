@@ -38,11 +38,12 @@ for the build / upload flow.
 
 | Handler | Trigger | Role |
 |---|---|---|
-| `auth` | API Gateway | Issue / validate JWTs (HS256, shared secret) for the Flutter app |
+| `auth` | API Gateway | Issue ES256 JWTs for the Flutter app; publish the public key as JWKS (edges/robots verify offline) |
 | `telemetry_ingest` | IoT Rule (`turret/+/telemetry`) | Persist telemetry to DynamoDB |
-| `alert_router` | IoT Rule (`turret/+/evt/alert`) | Read turret config, kick off S3 pre-sign + push notification |
-| `presign_upload` | API Gateway | Hand the A55 a pre-signed S3 PUT URL for video clip upload |
+| `alert_router` | IoT Rule (`turret/+/evt/alert`) | Record alert + push notification (the robot decides clip capture itself — `design.md` §4.2) |
+| `presign_upload` | IoT Rule (`turret/+/req/presign`) → reply on `resp/presign` | Hand the A55 a pre-signed S3 PUT URL for video clip upload |
 | `media_list` | API Gateway | Query `SavedMedia` and return pre-signed GET URLs |
+| `rtc_session` | API Gateway `POST /turrets/{id}/rtc-session` | Check/issue controller lease, call KVS `GetIceServerConfig`, return pre-signed KVS viewer WSS URL + ICE servers (Phase 3; KVS is interim — `design.md` §3.4.1) |
 
 See [`./gun_bot_server/CLAUDE.md`](./gun_bot_server/) for the
 per-handler code map.
@@ -74,8 +75,11 @@ per-handler code map.
   build time. No runtime reflection, no service locators.
 - **DynamoDB:** DynamoDB Local in Docker on **port 8181** (no admin
   UI; use `aws dynamodb …` against the local endpoint to inspect)
-- **JWT:** HS256, shared secret from `JWT_SIGNING_KEY` (loaded by
-  Viper)
+- **JWT:** ES256, private key from `JWT_PRIVATE_KEY_FILE` (loaded by
+  Viper); public key served at `/.well-known/jwks.json`
+- **MQTT:** server connects to Mosquitto (Phase 1) as the robot
+  authority — publishes `turret/{id}/state/desired`, subscribes
+  `state/reported`, `telemetry`, `status` (`design.md` §3.2.1)
 - **DynamoDB client:** `aws-sdk-go-v2/service/dynamodb`, endpoint
   URL pointed at `http://localhost:8181` in dev via Viper
 
@@ -98,7 +102,7 @@ server/
 │   │   ├── request_id.go             # uuid.NewString() → context + header
 │   │   ├── cors.go                   # gin-contrib/cors wrapper
 │   │   └── auth.go                   # JWT verify middleware (M2)
-│   └── db/                           # DynamoDB repos (users, turrets, commands)
+│   └── db/                           # repos behind an interface (users, turrets); DynamoDB now, SQLite for the arena edge later
 ├── .env.example                      # committed; documents every Viper key
 ├── go.mod
 ├── go.sum
@@ -135,7 +139,8 @@ See [`./gun_bot_server/CLAUDE.md`](./gun_bot_server/CLAUDE.md).
 | `go.uber.org/zap` | Structured logging |
 | `github.com/google/wire` | Compile-time DI |
 | `github.com/aws/aws-sdk-go-v2/...` | DynamoDB, S3, SNS, IoT Data |
-| `github.com/golang-jwt/jwt/v5` | HS256 JWT issue/verify |
+| `github.com/golang-jwt/jwt/v5` | ES256 JWT issue/verify |
+| `github.com/eclipse/paho.golang` | MQTT v5 client (server ⇄ Mosquitto in Phase 1) |
 | `golang.org/x/crypto/bcrypt` | Password hashing |
 | `github.com/aws/aws-lambda-go/lambda` | Lambda runtime for Phase 2 |
 

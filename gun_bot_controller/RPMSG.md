@@ -280,7 +280,7 @@ its commands to the M33 through this link.
   [`../gun_bot/IPC.md`](../gun_bot/IPC.md) (M33 handler map).
 - The servo-bus protocol itself (LPUART3 + SCSCL) — see
   [`../gun_bot/SERVO_SETUP.md`](../gun_bot/SERVO_SETUP.md).
-- The A55 vision stack, MQTT bridge, RTSP server — those are
+- The A55 vision stack, MQTT bridge, WebRTC server — those are
   `gun_controller/`, `net/`, `streaming/`, none of which exist
   yet (see [`./CLAUDE.md`](./CLAUDE.md) for the planned layout).
 

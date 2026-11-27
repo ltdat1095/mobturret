@@ -11,12 +11,14 @@ gallery, and push alert reception.
 
 - **Auth** — username / password, exchange for JWT via AWS API
   Gateway, store securely in Keychain / Keystore.
-- **Dashboard** — list turrets owned by the current user, show
-  real-time telemetry from the MQTT bridge.
-- **Control Center (Manual mode)** — RTSP video overlay, dual-axis
-  virtual joystick, direct TCP / WebSocket to the A55 for sub-50 ms
-  control. Stream pan / tilt / fire over the local channel; cloud
-  MQTT is bypassed.
+- **Dashboard** — list turrets owned by the current user, status +
+  latest telemetry over REST (the app has no MQTT client); claim a
+  robot by scanning its QR claim code.
+- **Control Center (Manual mode)** — WebRTC video, dual-axis
+  virtual joystick on the `control` data channel, fire on the `fire`
+  data channel, gated by a controller lease (`../design.md` §3.3–3.4).
+- **Play (Arena, Phase 6)** — join `LAN` / `ONLINE` / `MIXED` rooms
+  (`../ARENA.md` §4).
 - **Media Gallery** — list and play back saved alert videos from
   S3 (pre-signed download URLs).
 - **Push alerts** — receive FCM (Android) / APNs (iOS) notifications
@@ -36,7 +38,7 @@ gun_bot_mobile/
 │   ├── features/
 │   │   ├── auth/             # login + signup screens, auth notifier, API client
 │   │   ├── dashboard/        # robot list, telemetry widgets
-│   │   ├── control/          # joystick + RTSP overlay + TCP socket (Phase 3)
+│   │   ├── control/          # joystick + WebRTC video/data channels (Phase 3)
 │   │   └── gallery/          # media list + playback (Phase 2)
 │   └── shared/               # reusable widgets, theme, utilities
 ├── android/
@@ -47,18 +49,14 @@ gun_bot_mobile/
 ## Planned dependencies
 
 - `dio` — REST client to API Gateway
-- `mqtt_client` — WSS MQTT to AWS IoT Core (Custom JWT auth)
-- `flutter_vlc_player` (or native media pipeline) — RTSP decoding (Phase 3)
+- `flutter_webrtc` — video + data channels (Phase 3)
+- `web_socket_channel` — signaling (KVS viewer protocol via pre-signed URL from the backend; edge WS when the arena is offline) / live room state (Phase 3, 6). No AWS SDK / credentials in the app
 - `flutter_riverpod` (^2.x) — state management (locked)
 - `flutter_secure_storage` — JWT / FCM token storage
 - `firebase_messaging` — push notifications (Phase 2)
 
 ## Open questions still to settle
 
-- RTSP decoder: VLC, ExoPlayer, libmpv? Trade-off is battery vs
-  latency on each platform — **Phase 3**.
-- Direct TCP socket: raw `dart:io` Socket vs WebSocket — depends on
-  whether the A55 serves WebSocket natively — **Phase 3**.
 - Joystick library: roll-our-own vs `flutter_joystick` package —
   **Phase 3**.
 

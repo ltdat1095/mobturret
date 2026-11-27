@@ -13,6 +13,7 @@ subproject.
 > - `PLAN.md` — phases & milestones (what we're building, in what order)
 > - `INFRASTRUCTURE.md` — runtime topology (where everything runs, what protocols connect them)
 > - `design.md` — architecture (what the system is)
+> - `ARENA.md` — multi-robot arena design (why Phase 1 already uses MQTT, leases, ES256)
 > - `IPC.md` — A55 ↔ M33 wire contract (how the cores talk)
 > - Subproject `CLAUDE.md` — build & run for the part you're touching
 
@@ -20,25 +21,30 @@ subproject.
 
 ## Architecture
 
-Three pillars (see `design.md` §1 for the full diagram):
+Four pillars — robot (A55 + M33), cloud, edge arena server, mobile (see `design.md` §1 for the full diagram):
 
 | Pillar | Hardware / Stack | Responsibilities |
 |---|---|---|
-| **Edge robot — A55 (Linux)** | `gun_bot_controller/` (planned) | YOLOv8 detection at 30 FPS, RGB-D ingest, 3D vector calc, MQTT → AWS IoT Core, RTSP streaming, Manual-mode TCP server |
-| **Edge robot — M33 (Zephyr)** | `gun_bot/` | Real-time servo + actuator control; consumes A55 commands over RPMsg |
-| **Cloud** | `server/` (planned) | CloudFormation (`server/aws/`) + Go Lambdas (`server/gun_bot_server/`) + DynamoDB + S3 + SNS/FCM/APNs |
-| **Mobile** | `gun_bot_mobile/` (planned) | Flutter app: auth, telemetry dashboard, manual control (dual virtual joystick), media gallery, push alerts |
+| **Edge robot — A55 (Linux)** | `gun_bot_controller/` (planned) | Vision on the Ethos-U65 NPU, RGB-D ingest, 3D vector calc, MQTT control plane (desired/reported), controller-lease enforcement, WebRTC video + control |
+| **Edge robot — M33 (Zephyr)** | `gun_bot/` | Real-time servo + actuator control; consumes A55 commands over RPMsg; last-line safety limits |
+| **Cloud** | `server/` (planned) | CloudFormation (`server/aws/`) + Go Lambdas (`server/gun_bot_server/`) + IoT Core + DynamoDB + S3 + SNS/FCM/APNs; lobby for online play; WebRTC signaling + TURN via Kinesis Video Streams WebRTC (interim) |
+| **Edge arena server** | (Phase 6, not yet a folder) | 2–4 robot PvP: game/referee authority, local broker, signaling, referee-camera hit detection; online or offline — see `ARENA.md` |
+| **Mobile** | `gun_bot_mobile/` (planned) | Flutter app: auth, telemetry dashboard, manual control (WebRTC + dual virtual joystick), media gallery, push alerts, arena rooms (`LAN`/`ONLINE`/`MIXED`) |
 
 Inter-core communication between A55 and M33 uses **RPMsg over
 OpenAMP** — see `IPC.md` for the canonical payload contract.
 
-External communication:
-- **MQTT/TLS** via AWS IoT Core for telemetry, alerts, mode/config
-  commands (full topic hierarchy in `design.md` §3.1.4).
-- **Direct TCP / WebSocket** between Flutter and the A55 in Manual
-  mode for sub-50 ms control latency.
-- **RTSP / RTP** from the A55's hardware-accelerated VPU for live
-  video.
+External communication (three planes — `design.md` §3):
+- **Control plane — MQTT/TLS**, robot ⇄ broker only (Mosquitto in
+  Phase 1, AWS IoT Core from Phase 2, edge broker in Arena). Same
+  topics everywhere: `state/desired`, `state/reported`, telemetry,
+  events, LWT status (`design.md` §3.2.1). The app never speaks MQTT.
+- **Real-time plane — WebRTC**, app ⇄ robot: VPU H.264 video +
+  data channels for joystick / fire, gated by a signed **controller
+  lease** (`design.md` §3.3–3.4). Fire/target never go through the
+  cloud control plane.
+- **App API — HTTPS REST + WSS** to the cloud (or the edge in LAN
+  arena rooms); JWT is **ES256**.
 
 ---
 
@@ -53,12 +59,13 @@ for the Go handlers).
 | Folder | Status | Role |
 |---|---|---|
 | `gun_bot/` | **Active** | M33 Zephyr firmware — blaster mechanism (servos + trigger + pusher + lock) |
-| `gun_bot_controller/` | Planned | A55 Linux userland — vision, networking, cloud, video |
+| `gun_bot_controller/` | Planned (**deferred**) | A55 Linux userland — vision, networking, cloud, video. Deferred until the M33 RPMsg link works |
+| `robot_sim/` | Planned (Phase 1 M4–M5) | **C++ software robot** — same MQTT / WebRTC contract as the real robot; `core/` is reused by the real `cloud_bridge` later |
 | `server/aws/` | Planned | CloudFormation templates — every AWS resource declared here |
 | `server/gun_bot_server/` | Planned | Go Lambda handlers (one binary each: auth, telemetry_ingest, alert_router, presign_upload, media_list) |
-| `gun_bot_mobile/` | Planned | Flutter app (BLoC/Riverpod, dio, mqtt_client, flutter_vlc_player) |
+| `gun_bot_mobile/` | Planned | Flutter app (Riverpod, dio, flutter_webrtc, firebase_messaging) |
 
-Only `gun_bot/` is currently buildable. The other three folders are
+Only `gun_bot/` is currently buildable. The other folders are
 placeholders — see their stub `CLAUDE.md`s for the planned scope.
 
 ---
@@ -112,6 +119,9 @@ Do not redefine the wire format in a subproject. Change the canonical
   protocol each link uses.
 - `design.md` — full system architecture (MQTT topics, DynamoDB schema,
   mobile workflows). **The source of truth for what MobTurret is.**
+- `ARENA.md` — multi-robot PvP arena (edge server, room types,
+  controller lease, referee-camera hit detection). Phase 6, but it
+  constrains Phase 1–3 design choices.
 - `IPC.md` — A55 ↔ M33 RPMsg wire contract.
 - `gun_bot/CLAUDE.md`, `gun_bot/IPC.md` — M33 firmware deep-dive.
 - `gun_bot/HOW_TO_DEBUG.md` — **the operational playbook for

@@ -42,8 +42,8 @@ modules and avoids the Go workspaces dance for a small service.
 |---|---|---|---|
 | `auth` | API Gateway `POST /auth/login`, `POST /auth/refresh` | `auth`, `db` (Users), `cfg` | Issues JWTs; verifies bcrypt-hashed passwords |
 | `telemetry_ingest` | IoT Rule (`turret/+/telemetry` → Lambda) | `db` (Turrets, UsageLogs) | Idempotent on `robot_id + window`; updates last-seen timestamp |
-| `alert_router` | IoT Rule (`turret/+/evt/alert` → Lambda) | `db` (Turrets), `storage` (pre-sign), `notify` (SNS) | Reads `video_capture_enabled`; if true, hands the A55 a pre-signed PUT URL and posts to SNS |
-| `presign_upload` | API Gateway `POST /media/presign-upload` | `storage`, `auth` (verify JWT + `robot_id` claim) | Returns pre-signed PUT URL (TTL 5 min — open question) |
+| `alert_router` | IoT Rule (`turret/+/evt/alert` → Lambda) | `db` (Turrets), `notify` (SNS) | Records the alert and posts to SNS; clip capture is decided by the robot from its desired `config` (`design.md` §4.2) |
+| `presign_upload` | IoT Rule (`turret/+/req/presign` → Lambda), reply on `turret/{id}/resp/presign` | `storage`, IoT Data | Returns pre-signed PUT URL to the robot identified by its mTLS cert (TTL 5 min — open question) |
 | `media_list` | API Gateway `GET /media` | `db` (SavedMedia), `storage` (pre-sign GET), `auth` | Returns paginated list with pre-signed download URLs |
 
 Each handler's `cmd/<handler>/main.go` is a thin Wire-injected
@@ -118,7 +118,7 @@ environment is AWS-provided. The two code paths share the
 | Lib | Why |
 |---|---|
 | `github.com/aws/aws-sdk-go-v2/...` | DynamoDB, S3, SNS, IoT Data |
-| `github.com/golang-jwt/jwt/v5` | HS256 JWT issue/verify |
+| `github.com/golang-jwt/jwt/v5` | ES256 JWT issue/verify |
 | `golang.org/x/crypto/bcrypt` | Password hashing |
 | `go.uber.org/zap` | Structured logging (json encoder in Lambda) |
 | `github.com/spf13/viper` | Optional in Lambda — `os.Getenv` is fine; Viper used in local dev |

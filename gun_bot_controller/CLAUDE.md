@@ -1,7 +1,9 @@
 # gun_bot_controller — A55 Linux subproject
 
-**Status: planned.** This folder is a placeholder; nothing is built
-yet.
+**Status: planned, deferred.** This folder is a placeholder; nothing
+is built yet. Until the M33 RPMsg link works, the robot is simulated
+by [`../robot_sim/`](../robot_sim/CLAUDE.md), whose `core/`
+control-plane library this subproject will reuse (`PLAN.md` R0–R2).
 
 The A55 side of the FRDM-iMX93 runs Linux and handles the heavy
 workloads that the deterministic M33 firmware shouldn't touch: vision
@@ -11,15 +13,19 @@ communication.
 ## Responsibilities (per `design.md` §2.1.1)
 
 - **Computer vision.** Ingest RGB-D USB camera stream; run YOLOv8
-  (nano / small) at 30 FPS via TensorRT / NPU; produce bounding
+  (nano / small) on the Ethos-U65 NPU via TFLite + Vela (FPS target
+  to be set by the Phase 4 benchmark spike); produce bounding
   boxes and 3D vectors $(x, y, z)$ relative to the muzzle.
-- **Cloud I/O.** Publish telemetry and alerts to AWS IoT Core over
-  MQTT/TLS using a device X.509 cert. Consume `cmd/mode` and `config`
-  topics.
-- **Mobile I/O.** Serve the Manual-mode direct TCP / WebSocket
-  channel for sub-50 ms pan / tilt / fire from the Flutter app.
-- **Video.** Encode H.264 / H.265 via the hardware VPU and stream
-  over RTSP / RTP / UDP.
+- **Control plane.** One MQTT connection to the current broker
+  (Mosquitto in Phase 1, AWS IoT Core from Phase 2, arena edge in
+  Phase 6). Publish `state/reported`, telemetry, events, LWT status;
+  apply `state/desired` (`../design.md` §3.2.1). Never accepts
+  fire/target over MQTT.
+- **Real-time plane.** WebRTC session with the current lease holder:
+  VPU H.264 video + `control` / `fire` data channels; verify the
+  ES256 controller lease locally (`../design.md` §3.3–3.4).
+- **Rule enforcement.** `armed`, cooldown, ammo from desired state
+  are enforced here (and again on the M33) — see `../ARENA.md` §6.
 - **Inter-core IPC.** Send `MSG_SET_TARGET`, `MSG_FIRE`, `MSG_MODE`,
   etc. to the M33 over RPMsg and consume `MSG_TELEMETRY`,
   `MSG_ALERT`, `MSG_SERVO_DIAG` back. **Wire contract:
@@ -38,17 +44,17 @@ communication.
 gun_bot_controller/
 ├── ros2_ws/
 │   └── src/
-│       ├── gun_controller/         # Phase 1 M4
-│       ├── cloud_bridge/           # Phase 1 M5
+│       ├── gun_controller/         # Phase 1 R1 (deferred)
+│       ├── cloud_bridge/           # Phase 1 R2 (deferred; reuses ../robot_sim/core/)
 │       └── gun_msgs/               # custom msg types (Target, Mode, Fire, State, Telemetry, ServoDiag)
 │           ├── CLAUDE.md
 │           └── msg/*.msg           # ← already written; see ros2_ws/src/gun_msgs/
-├── vision/                 # YOLOv8 + TensorRT + depth fusion (Phase 4)
-├── net/                    # MQTT (AWS IoT Core), TCP server for manual mode (Phase 2/3)
-├── streaming/              # RTSP server, VPU H.264/H.265 encoder (Phase 3)
+├── vision/                 # YOLOv8 (TFLite/Vela, Ethos-U65) + markers + depth fusion (Phase 4)
+├── net/                    # MQTT control plane (Phase 1+), lease verification (Phase 3)
+├── streaming/              # WebRTC peer (KVS WebRTC C SDK, interim) + SignalingClient (KVS | edge), VPU H.264 (Phase 3)
 ├── ipc/                    # RPMsg client to M33 (kernel rpmsg_char — locked)
 ├── systemd/                # service units
-├── config/                 # device cert, AWS endpoint, RTSP port
+├── config/                 # device cert, broker endpoint, trusted lease issuer keys
 └── README.md
 ```
 
@@ -84,7 +90,7 @@ the SDK installer we cross-compile against.
 The Yocto project has built the rootfs image
 (`imx93-gunbot-imx93-frdm-*.wic`) but has **not** yet run
 `populate_sdk` — `tmp/deploy/sdk/` does not exist on the dev
-machine. Before M4 starts, the user needs to:
+machine. Before R1 starts, the user needs to:
 
 ```bash
 cd ~/Desktop/autonomous_explorer/imx93-frdm-yocto/frdm-imx93
@@ -122,10 +128,10 @@ ssh root@imx93frdm 'systemctl restart gun_controller.service'
 
 ## Open questions still to settle
 
-- **ROS2 ↔ server protocol** — HTTP polling vs SSE vs WebSocket vs
-  local MQTT. Defer to M5.
-- **Local auth for the Manual-mode TCP socket (mTLS vs PSK)** —
-  Phase 3.
+- ~~ROS2 ↔ server protocol~~ — **decided 2026-11-27: MQTT** with
+  desired/reported state (`../design.md` §3.2).
+- ~~Local auth for the Manual-mode TCP socket~~ — **decided: WebRTC
+  + ES256 controller lease** (`../design.md` §3.3–3.4).
 - **RPMsg endpoint names** — proposed in [`./RPMSG.md`](./RPMSG.md)
   §3.1 as `turret-ctrl` (host→remote) and `turret-telemetry`
   (remote→host). Promote these to the canonical

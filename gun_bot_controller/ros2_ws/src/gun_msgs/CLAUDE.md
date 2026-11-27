@@ -32,7 +32,7 @@ bump the protocol version in [`../../../../IPC.md`](../../../../IPC.md).
 - **No timestamps** in the messages themselves — ROS2 stamps them
   automatically on publish.
 
-## When M4 starts
+## When R1 starts (deferred — see `PLAN.md`)
 
 `ros2_ws/` will get a top-level `colcon` workspace:
 

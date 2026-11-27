@@ -12,12 +12,12 @@ behaviour the canonical spec doesn't capture.
 
 | `msg_id` | Name | Source | Notes |
 |---:|---|---|---|
-| `0x0001` | `MSG_SET_TARGET` | vision (AUTO mode) **or** mobile input (MANUAL mode) | At most 50 Hz; rate-limited to M33's slew rate |
-| `0x0002` | `MSG_FIRE` | mobile fire button **or** vision trigger (AUTO mode with confidence threshold) | Honour M33's 250 ms hardware cooldown; check `MSG_ACK` |
-| `0x0003` | `MSG_MODE` | mobile `cmd/mode` topic | Persist to local config; also published to AWS |
+| `0x0001` | `MSG_SET_TARGET` | vision (AUTO mode) **or** WebRTC `control` data channel from the lease holder (MANUAL mode) | At most 50 Hz; rate-limited to M33's slew rate |
+| `0x0002` | `MSG_FIRE` | WebRTC `fire` data channel (valid lease + `armed`) **or** vision trigger (AUTO mode with confidence threshold) | Honour M33's 250 ms hardware cooldown and desired-state rules; check `MSG_ACK` |
+| `0x0003` | `MSG_MODE` | `state/desired.mode` (MQTT) or lease change | Persist to local config; reported back in `state/reported` |
 | `0x0004` | `MSG_HEARTBEAT` | `ipc/heartbeat.c` at 1 Hz | Starts once M33 heartbeat is observed |
-| `0x0005` | `MSG_CONFIG` | mobile `config` topic | `video_capture_enabled` flag mirrors DynamoDB |
-| `0x0006` | `MSG_EMERGENCY_STOP` | local e-stop input **or** `cmd/mode = SAFE` from cloud | Wait for `MSG_ACK` before re-arming |
+| `0x0005` | `MSG_CONFIG` | `state/desired.config` (MQTT) | `video_capture_enabled` flag mirrors DynamoDB |
+| `0x0006` | `MSG_EMERGENCY_STOP` | local e-stop input, `arena/{id}/estop`, **or** lease lost with no AI fallback | Wait for `MSG_ACK` before re-arming |
 | `0x0007` | `MSG_PING` | liveness check | 1 Hz; `MSG_PONG` within 100 ms expected |
 
 ## Inbound (M33 → A55)

@@ -8,9 +8,18 @@ real hardware), even if later features are stubbed.
 |---|---|---|
 | **1** | Local development — server + DynamoDB Local + ROS2 on A55 + Flutter | **In progress** |
 | 2 | AWS wiring — replace local stubs with real AWS services | Planned |
-| 3 | Real-time manual mode — direct TCP/WS, RTSP video, virtual joystick | Planned |
-| 4 | Computer vision — YOLOv8 on the A55 NPU, depth fusion, auto-detect loop | Planned |
+| 3 | Real-time manual mode — WebRTC video + data channels, controller lease, virtual joystick | Planned |
+| 4 | Computer vision — detection on the A55 NPU (Ethos-U65), depth fusion, auto-detect loop | Planned |
 | 5 | Production hardening — security, multi-region, observability, OTA | Planned |
+| 6 | Arena — edge server, 2–4 robot PvP, `LAN`/`ONLINE`/`MIXED` rooms, referee cameras | Planned |
+
+> **Design revision 2026-11-27.** Robot ↔ server ↔ client was
+> redesigned (see `design.md` §3 and [`ARENA.md`](./ARENA.md)):
+> robot uses **MQTT from Phase 1** with desired/reported state (no
+> `Commands` table, no HTTP polling), the app does **not** speak
+> MQTT, JWT is **ES256**, real-time control + video use **WebRTC**,
+> and a **controller lease** decides who may drive a robot. The
+> milestones below already reflect this.
 
 The authoritative architecture spec is [`design.md`](./design.md).
 The A55 ↔ M33 wire contract is [`IPC.md`](./IPC.md). This file is
@@ -27,20 +36,234 @@ cloud services.
 
 ### Hardware / runtime layout
 
+> **2026-11-27: real-robot bring-up is deferred** (M33 RPMsg link
+> blocked, Yocto SDK not generated). Phase 1 runs against
+> **`robot_sim/`** — a C++ software robot that speaks exactly the
+> robot contract. Real-robot work is tracked as **R0–R2** at the end
+> of Phase 1.
+
 | Component | Where it runs | Notes |
 |---|---|---|
-| Server (Go HTTP) | Dev machine (laptop) | `server/cmd/server` — Gin/Echo, plain HTTP for dev; same handlers re-wrap as Lambdas in Phase 2 |
+| Server (Go HTTP) | Dev machine (laptop) | `server/cmd/server` — Gin, plain HTTP for dev; same handlers re-wrap as Lambdas in Phase 2 and become the edge arena server in Phase 6 |
 | DynamoDB Local | Dev machine (Docker) | Single container; matches AWS DynamoDB API |
+| Mosquitto (MQTT broker) | Dev machine (Docker) | Stand-in for AWS IoT Core; robot's control plane. Server subscribes/publishes as the authority |
 | Mobile app | Dev machine (Flutter desktop / Android emulator) | `gun_bot_mobile/` |
-| `gun_controller` ROS2 node | **FRDM-iMX93 A55 (Linux)** | C++, talks to M33 over RPMsg |
-| M33 Zephyr firmware | **FRDM-iMX93 M33** | Existing `gun_bot/` firmware, extended with an RPMsg endpoint |
-| `cloud_bridge` ROS2 node | **FRDM-iMX93 A55 (Linux)** | Same host as `gun_controller`, talks to server over local HTTP/WS |
+| **`robot_sim`** | Dev machine (Docker, or native Linux/WSL2) | C++; `core/` control plane (reused by the real `cloud_bridge` later) + `SimTurret` virtual hardware. See [`robot_sim/CLAUDE.md`](./robot_sim/CLAUDE.md) |
 
-Inter-host link: dev machine ↔ FRDM-iMX93 over the local network
-(Wi-Fi or Ethernet). The FRDM runs a ROS2 domain; the laptop doesn't
-need to join it — it talks to the cloud_bridge node's HTTP/WS endpoint.
+### Phase 1 runtime graph
 
-### ROS2 graph (Phase 1 scope)
+```
+  local console (target / fire / estop / faults)
+            │
+            ▼
+  ┌──────────────────────────────┐
+  │ robot_sim (C++)              │
+  │  core/: ControlPlane,        │
+  │         DesiredState, Rules  │
+  │  sim/:  SimTurret            │
+  └──────────────┬───────────────┘
+                 │ MQTT  turret/{id}/state/{desired,reported}
+                 │       turret/{id}/telemetry, status (LWT), evt/*
+                 ▼
+  ┌──────────────────────────────┐
+  │ Mosquitto (Docker)           │
+  └──────────────┬───────────────┘
+                 │ MQTT (server = authority)
+                 ▼
+  ┌──────────────────────────────┐
+  │ server (Go HTTP)             │ ──▶ DynamoDB Local
+  └──────────────┬───────────────┘
+                 │ REST
+                 ▼
+  ┌──────────────────────────────┐
+  │ Flutter app                  │
+  └──────────────────────────────┘
+```
+
+`robot_sim` never receives fire/target over MQTT — those only exist
+on the Phase 3 WebRTC real-time plane, for the current lease holder
+(`design.md` §3.1). In Phase 1 they come from the sim's local
+console.
+
+### Milestones
+
+Each milestone ends with something runnable. Mark the box only when
+the milestone is verified end-to-end, not when the code is written.
+
+#### M1 — Local dev environment
+
+- [ ] `docker-compose.yml` at repo root: DynamoDB Local on **port 8181** (no admin UI)
+      + **Mosquitto** on **port 1883** (dev; per-robot username/password,
+      ACL restricting each robot to `turret/{its_id}/#`)
+- [ ] Go module under `server/cmd/server` — **Gin** HTTP framework,
+      **Viper** for config (`.env`), **Zap** for logging, **Wire**
+      for DI, **`gin-contrib/cors`** for CORS, **`google/uuid`** for
+      user_id + request_id (full module layout + locked deps in
+      `server/CLAUDE.md`)
+- [ ] `robot_sim/` CMake skeleton (`core/`, `sim/`, `apps/robot_sim/`,
+      `tests/`) + Docker build image; `robot-sim` compose service
+- [ ] `contracts/`: JSON Schema for the robot MQTT payloads
+      (`design.md` §3.2.1) + OpenAPI for the M2/M3 REST API — the
+      shared contract server, `robot_sim` and app are tested against
+- [ ] `gun_bot_mobile/` initialized with `flutter create` and
+      feature-first layout (`lib/features/{auth,dashboard,control,gallery}`)
+- [ ] Each subproject's `CLAUDE.md` updated with setup steps for
+      Phase 1 (separate from the MobTurret-overview CLAUDE.md)
+
+**Done when:** `docker compose up` brings up DynamoDB Local on
+`:8181` and Mosquitto on `:1883`, the Go server starts on `localhost:8080` and serves
+`/healthz` 200 OK, and `flutter run` builds the mobile app on the
+emulator.
+
+#### M2 — Local server: auth
+
+- [ ] `Users` DynamoDB table (schema per `design.md` §5.1.1)
+- [ ] `POST /auth/signup` — create user (bcrypt-hashed password)
+- [ ] `POST /auth/login` — issue **ES256** JWT (24 h TTL), private key
+      from `JWT_PRIVATE_KEY_FILE`; public key served at
+      `GET /.well-known/jwks.json` (edges/robots verify offline later —
+      `design.md` §3.6)
+- [ ] `GET /auth/me` — verify middleware reads JWT
+- [ ] Unit tests against DynamoDB Local container
+
+**Done when:** `curl POST /auth/signup` → 201, `curl POST /auth/login`
+→ 200 + token, `curl GET /auth/me` with token → 200, without token →
+401. All in CI.
+
+#### M3 — Local server: robot state + registration
+
+- [ ] `Turrets` DynamoDB table (schema per `design.md` §5.1.2)
+- [ ] Provisioning script: create `robot_id` (UUID) + Mosquitto
+      credentials + claim code (store only `claim_code_hash`)
+- [ ] `POST /turrets/claim {robot_id, claim_code}` — binds the robot
+      to the calling user (knowing `robot_id` alone is not enough)
+- [ ] `GET /turrets` — list robots owned by the current user
+- [ ] `GET /turrets/{id}` — single-robot view (status from LWT,
+      last_seen, desired, reported, last telemetry)
+- [ ] `PATCH /turrets/{id}/desired {mode?, armed?, config?}` — server
+      bumps `version`, persists, publishes retained
+      `turret/{id}/state/desired`
+- [ ] Server MQTT client (authority): subscribes
+      `turret/+/state/reported`, `turret/+/telemetry`,
+      `turret/+/status`; updates `Turrets` (latest value only)
+
+**Done when:** provisioning + claim works; a test MQTT client acting
+as the robot receives `desired` after `PATCH`, publishes `reported`
+with the same `version`, and `GET /turrets/{id}` shows it; killing
+the test client flips `status` to `OFFLINE` via LWT.
+
+#### M4 — `robot_sim`: control plane
+
+- [ ] `core/ControlPlane`: Paho MQTT C++, one connection, LWT
+      `turret/{id}/status=OFFLINE`, publishes `ONLINE` (retained) on
+      connect, auto-reconnect
+- [ ] `core/DesiredState`: subscribe `state/desired`; apply only a
+      newer `version`; publish `state/reported` (on change + 1 Hz)
+      with the applied `version`
+- [ ] `core/RuleEnforcer`: mode, `armed`, cooldown, ammo; refuses
+      fire unless `armed` and mode allows; never takes fire/target
+      from MQTT
+- [ ] `core/TelemetryPub`: `turret/{id}/telemetry` at
+      `TELEMETRY_HZ` from `TurretBackend::read()`
+- [ ] `sim/SimTurret`: slew-limited yaw/pitch, battery drain,
+      temperature, 250 ms fire cooldown (defaults in
+      `robot_sim/CLAUDE.md`)
+- [ ] Payloads validated against `contracts/` in unit tests
+- [ ] Config via flags/env: `robot_id`, `broker_url`, credentials
+
+**Done when:** with broker + server up,
+`PATCH /turrets/{id}/desired {mode: SAFE}` is applied by `robot_sim`
+and `reported` comes back with the new `version`; telemetry shows up
+in `GET /turrets/{id}`; killing the sim flips `status` to `OFFLINE`
+via LWT; restarting it converges to the latest desired state.
+
+#### M5 — `robot_sim`: console, faults, multi-instance
+
+- [ ] Local console: `target`, `fire`, `estop` (stand-in for the
+      Phase 3 data channel); `evt/fire` published on each shot
+- [ ] Fault injection: `disconnect <sec>`, `battery_low`, `overtemp`,
+      `servo_fault <id>`, `stall` → telemetry flags, `evt/alert`,
+      `reported.errors`
+- [ ] Multiple instances (`robot-sim-1..4` compose services, distinct
+      `robot_id`s) — groundwork for Phase 6
+- [ ] GoogleTest coverage for DesiredState, RuleEnforcer, SimTurret
+
+**Done when:** `fire` while `armed=false` is refused and while
+`armed=true` respects cooldown/ammo; `disconnect 10` shows
+`OFFLINE` → `ONLINE` in the API with no lost desired state; two sim
+robots run side by side under different owners.
+
+#### M6 — Mobile app: auth
+
+- [ ] Login screen (`email` + `password`)
+- [ ] Signup screen
+- [ ] `dio` HTTP client + auth interceptor (attach JWT)
+- [ ] JWT stored in `flutter_secure_storage`
+- [ ] **Riverpod 2.x** providers for auth state, API client,
+      base URL (overridable via `--dart-define`)
+- [ ] Auto-logout on 401; manual logout in settings
+- [ ] Base URL configurable (defaults to `http://10.0.2.2:8080` on
+      Android emulator for dev — points to host's localhost)
+
+**Done when:** signup on the emulator → app stores token → killing
+the app and relaunching shows the user still logged in.
+
+#### M7 — Mobile app: robot state
+
+- [ ] Dashboard: list owned robots (live status dot + last seen)
+- [ ] Robot detail page: state, mode, telemetry (battery, temp,
+      servo positions)
+- [ ] Mode toggle (`MANUAL` / `AUTO` / `SAFE`) — `PATCH
+      /turrets/{id}/desired`; UI shows "pending" until `reported`
+      catches up to the desired `version`
+- [ ] Claim robot by scanning its QR claim code
+- [ ] Pull-to-refresh + 1 s background polling for live state (REST;
+      the app has no MQTT client)
+- [ ] Empty / loading / error states
+
+**Done when:** on the emulator, see the simulated robot appear on the
+dashboard within 1 s of `robot_sim` starting, mode toggle takes
+effect at the robot within ~200 ms (MQTT push; dominated by the
+app's 1 s refresh for *seeing* the result).
+
+#### M8 — End-to-end local integration
+
+- [ ] `docker-compose.yml` runs: DynamoDB Local, Mosquitto, server,
+      and `robot_sim`
+- [ ] `scripts/e2e.sh` (or `make e2e`):
+  1. `docker compose up -d dynamodb mosquitto server`
+  2. seed a user, provision + claim a robot
+  3. start `robot_sim` with the provisioned credentials
+  4. `curl PATCH /turrets/{id}/desired` to set mode = `AUTO`
+  5. verify `robot_sim` reported the new `version`
+  6. verify `GET /turrets/{id}` shows `reported.mode=AUTO`
+- [ ] CI runs the e2e script on every PR
+- [ ] Manual run sheet in `docs/run-sheet.md`: exact steps to bring
+      the full stack up on a fresh laptop
+
+**Done when:** `make e2e` is green on CI and the run sheet works
+on a colleague's laptop.
+
+### Deferred — real-robot bring-up (R0–R2)
+
+Resumes when the M33 RPMsg link works (`gun_bot/RPMSG_BISECT_20260903.md`).
+Server, app and contracts don't change: the real robot speaks the
+same contract as `robot_sim`.
+
+#### R0 — A55 toolchain
+
+- [ ] Generate the **Yocto SDK** (`bitbake … -c populate_sdk`) and
+      install it (see [`gun_bot_controller/CLAUDE.md`](./gun_bot_controller/CLAUDE.md))
+- [ ] Verify the `imx93-gunbot` image actually ships **ROS2 Humble**
+      (`meta-ros`) — the docs currently say "Ubuntu 22.04 hosted by
+      Yocto", which is contradictory. If ROS2 isn't available,
+      R1/R2 collapse into one process: `robot_sim/core/` +
+      an `RpmsgTurret` backend
+- [ ] Verify recipes for `paho-mqtt-cpp`, `nlohmann-json`, `spdlog`
+- [ ] Empty ROS2 workspace at `gun_bot_controller/ros2_ws/` with
+      package skeletons `gun_controller`, `cloud_bridge`
+
+#### Real-robot ROS2 graph (for R1/R2)
 
 ```
                                           ┌─────────────────────┐
@@ -55,8 +278,13 @@ need to join it — it talks to the cloud_bridge node's HTTP/WS endpoint.
                                           │  cloud_bridge       │
                                           │  (C++)              │
                                           └──────────┬──────────┘
-                                                     │ HTTP POST /turrets/{id}/state
-                                                     │ HTTP GET  /turrets/{id}/commands
+                                                     │ MQTT  turret/{id}/state/{desired,reported}
+                                                     │       turret/{id}/telemetry, status (LWT)
+                                                     ▼
+                                          ┌─────────────────────┐
+                                          │  Mosquitto (Docker) │
+                                          └──────────┬──────────┘
+                                                     │ MQTT (server = authority)
                                                      ▼
                                           ┌─────────────────────┐
                                           │  server (Go HTTP)   │  ──▶ DynamoDB Local
@@ -80,75 +308,16 @@ Topic contract (initial; refined as we go):
 | `/gun/state` | `gun_msgs/State` (mode, last cmd, error flags) | ← `gun_controller` | 1 Hz |
 | `/gun/telemetry` | `gun_msgs/Telemetry` (servo pos, batt_mv, temp_c) | ← `gun_controller` | 10 Hz |
 
-`cloud_bridge` relays `/gun/state` + `/gun/telemetry` to the server,
-and polls the server for pending commands (mode/fire/target) which
-it re-publishes on the matching ROS2 topics. In Phase 3 we replace
-the polling with a server-push WebSocket for sub-50 ms manual control.
+`cloud_bridge` relays `/gun/state` + `/gun/telemetry` to MQTT
+(`state/reported`, `telemetry`) and applies `state/desired`
+(mode, armed, config) by publishing on `/gun/mode`. It **never**
+receives fire/target from the cloud — those only exist on the
+Phase 3 WebRTC real-time plane, for the current lease holder
+(`design.md` §3.1). In Phase 1, `/gun/target` and `/gun/fire` are
+driven locally with `ros2 topic pub` for testing.
 
-### Milestones
 
-Each milestone ends with something runnable. Mark the box only when
-the milestone is verified end-to-end, not when the code is written.
-
-#### M1 — Local dev environment
-
-- [ ] `docker-compose.yml` at repo root: DynamoDB Local on **port 8181** (no admin UI)
-- [ ] Go module under `server/cmd/server` — **Gin** HTTP framework,
-      **Viper** for config (`.env`), **Zap** for logging, **Wire**
-      for DI, **`gin-contrib/cors`** for CORS, **`google/uuid`** for
-      user_id + request_id (full module layout + locked deps in
-      `server/CLAUDE.md`)
-- [ ] Empty ROS2 workspace at `ros2_ws/` with two package skeletons:
-      `gun_controller`, `cloud_bridge` (target: **ROS2 Humble
-      Hawksbill** on Ubuntu 22.04)
-- [ ] A55 cross-toolchain: extract the **Yocto SDK** from the
-      sibling Yocto build for the FRDM-iMX93 A55 image; cross-compile
-      ROS2 nodes against it; deploy to FRDM via SSH (see
-      [`gun_bot_controller/CLAUDE.md`](./gun_bot_controller/CLAUDE.md))
-- [ ] `gun_bot_mobile/` initialized with `flutter create` and
-      feature-first layout (`lib/features/{auth,dashboard,control,gallery}`)
-- [ ] Each subproject's `CLAUDE.md` updated with setup steps for
-      Phase 1 (separate from the MobTurret-overview CLAUDE.md)
-
-**Done when:** `docker compose up` brings up DynamoDB Local on
-`:8181`, the Go server starts on `localhost:8080` and serves
-`/healthz` 200 OK, and `flutter run` builds the mobile app on the
-emulator.
-
-#### M2 — Local server: auth
-
-- [ ] `Users` DynamoDB table (schema per `design.md` §5.1.1)
-- [ ] `POST /auth/signup` — create user (bcrypt-hashed password)
-- [ ] `POST /auth/login` — issue **HS256** JWT (24 h TTL) with shared
-      secret from `JWT_SIGNING_KEY` env var
-- [ ] `GET /auth/me` — verify middleware reads JWT
-- [ ] Unit tests against DynamoDB Local container
-
-**Done when:** `curl POST /auth/signup` → 201, `curl POST /auth/login`
-→ 200 + token, `curl GET /auth/me` with token → 200, without token →
-401. All in CI.
-
-#### M3 — Local server: robot state + registration
-
-- [ ] `Turrets` DynamoDB table (schema per `design.md` §5.1.2)
-- [ ] `POST /turrets` — admin endpoint to register a robot
-      (owner_id, robot_id)
-- [ ] `GET /turrets` — list robots owned by the current user
-- [ ] `GET /turrets/{id}` — single-robot state (online/offline,
-      mode, last telemetry, last_seen)
-- [ ] `POST /turrets/{id}/state` — `cloud_bridge` pushes state
-      updates here (no auth required, signed by `robot_id` header
-      shared secret for now)
-- [ ] `GET /turrets/{id}/commands` — `cloud_bridge` polls pending
-      mode/fire/target commands; server returns them in FIFO order
-      and marks them delivered
-- [ ] `Commands` DynamoDB table (PK: `robot_id`, SK: `seq`) — backs
-      the polling endpoint
-
-**Done when:** seed script registers a robot, `cloud_bridge` (or a
-test stub) can `POST` state and `GET` commands, the values round-trip.
-
-#### M4 — `gun_controller` ROS2 node
+#### R1 — `gun_controller` ROS2 node
 
 - [ ] ROS2 package `gun_controller` under `ros2_ws/src/`
       (**Humble Hawksbill**, C++)
@@ -179,72 +348,31 @@ test stub) can `POST` state and `GET` commands, the values round-trip.
 slew, `ros2 topic pub /gun/fire std_msgs/Bool "data: true"` fires,
 and `/gun/telemetry` shows changing servo positions.
 
-#### M5 — `cloud_bridge` ROS2 node
+#### R2 — `cloud_bridge` ROS2 node
 
 - [ ] ROS2 package `cloud_bridge` under `ros2_ws/src/`
 - [ ] Subscribes to `/gun/state` + `/gun/telemetry`
-- [ ] HTTP client (libcurl or `rclcpp` + `curl`) to server:
-  - `POST {SERVER}/turrets/{id}/state` every 1 s (latest state)
-  - `GET  {SERVER}/turrets/{id}/commands` every 200 ms (poll for
-    pending commands)
-- [ ] On command: re-publish on `/gun/mode`, `/gun/target`,
-      `/gun/fire` (consume from a queue, edge-detect fire)
-- [ ] `robot_id` and `server_url` from ROS2 params / launch file
+- [ ] Reuse `robot_sim/core/` (ControlPlane, DesiredState,
+      RuleEnforcer) with a real `TurretBackend` that talks to
+      `gun_controller`; no new MQTT code
+- [ ] Publishes `state/reported` on change (+ 1 Hz) and `telemetry`
+      at 1–10 Hz
+- [ ] Subscribes `state/desired`; applies only if `version` is newer;
+      maps `mode` → `/gun/mode`, keeps `armed`/`config` for local
+      enforcement; reports the applied `version`
+- [ ] Does **not** forward fire/target from MQTT (design rule,
+      `design.md` §3.1)
+- [ ] `robot_id`, `broker_url`, credentials from ROS2 params / launch
+      file — swapping broker (laptop → IoT Core → arena edge) is
+      config only
 - [ ] Local config: `ros2_ws/launch/cloud_bridge.launch.py` with
       defaults
 
-**Done when:** start both nodes + server; command the robot's mode
-via `curl POST` (or a dev-only server endpoint) and observe the
-state change propagate to the server.
-
-#### M6 — Mobile app: auth
-
-- [ ] Login screen (`email` + `password`)
-- [ ] Signup screen
-- [ ] `dio` HTTP client + auth interceptor (attach JWT)
-- [ ] JWT stored in `flutter_secure_storage`
-- [ ] **Riverpod 2.x** providers for auth state, API client,
-      base URL (overridable via `--dart-define`)
-- [ ] Auto-logout on 401; manual logout in settings
-- [ ] Base URL configurable (defaults to `http://10.0.2.2:8080` on
-      Android emulator for dev — points to host's localhost)
-
-**Done when:** signup on the emulator → app stores token → killing
-the app and relaunching shows the user still logged in.
-
-#### M7 — Mobile app: robot state
-
-- [ ] Dashboard: list owned robots (live status dot + last seen)
-- [ ] Robot detail page: state, mode, telemetry (battery, temp,
-      servo positions)
-- [ ] Mode toggle (`MANUAL` / `AUTO` / `SAFE`) — issues a command
-      via the server
-- [ ] Pull-to-refresh + 1 s background polling for live state
-- [ ] Empty / loading / error states
-
-**Done when:** on the emulator, see the FRDM robot appear on the
-dashboard within 1 s of `cloud_bridge` starting, mode toggle takes
-effect at the robot within ~500 ms (round-trip = 200 ms poll +
-processing).
-
-#### M8 — End-to-end local integration
-
-- [ ] `docker-compose.yml` runs: DynamoDB Local, server, plus a
-      stub `cloud_bridge` that publishes fake telemetry for
-      laptops without FRDM attached
-- [ ] `scripts/e2e.sh` (or `make e2e`):
-  1. `docker compose up -d dynamodb server`
-  2. seed an admin user + register a robot
-  3. start `cloud_bridge` (real or stub)
-  4. `curl POST /turrets/{id}/commands` to set mode = `AUTO`
-  5. verify `cloud_bridge` consumed the command
-  6. verify `GET /turrets/{id}` shows `mode=AUTO`
-- [ ] CI runs the e2e script on every PR
-- [ ] Manual run sheet in `docs/run-sheet.md`: exact steps to bring
-      the full stack up on a fresh laptop
-
-**Done when:** `make e2e` is green on CI and the run sheet works
-on a colleague's laptop.
+**Done when:** start both nodes + broker + server;
+`PATCH /turrets/{id}/desired {mode: SAFE}` reaches the M33 as
+`MSG_MODE`, `reported` comes back with the new `version`; unplugging
+the FRDM network shows `OFFLINE` within the keep-alive window, and
+on reconnect the robot converges to the latest desired state.
 
 ---
 
@@ -253,35 +381,56 @@ on a colleague's laptop.
 - Replace DynamoDB Local with AWS DynamoDB (`server/aws/`)
 - Replace Go HTTP server with the same handlers wrapped as
   Lambda entry points; deploy via CloudFormation in `server/aws/`
-- Add API Gateway in front of the Lambdas with a Cognito or
-  custom-JWT authorizer
-- Replace `cloud_bridge` HTTP polling with **AWS IoT Core** MQTT:
-  the bridge becomes an IoT thing with mTLS cert, publishes
-  telemetry on `turret/{robot_id}/telemetry`, subscribes to
-  `turret/{robot_id}/cmd/+`
+- Add API Gateway in front of the Lambdas with an ES256 JWT
+  authorizer (signing key in KMS / Secrets Manager)
+- Replace Mosquitto with **AWS IoT Core**: the robot becomes an IoT
+  thing with a per-robot mTLS cert; **same topics** as Phase 1
+  (`design.md` §3.2.1). `state/desired|reported` map onto the
+  Device Shadow; online/offline from IoT lifecycle events
 - Add S3 + SNS for alert clips + push notifications per
-  `design.md` §4.2
+  `design.md` §4.2 (robot-side capture decision, presign over
+  `req/resp` topics)
 - Mobile app: swap base URL to API Gateway; add FCM/APNs for
-  push alerts
+  push alerts (still no MQTT in the app)
 
 ## Phase 3 — Real-time manual mode (planned)
 
-- `cloud_bridge` opens a direct WebSocket listener for the mobile
-  app on the local network
-- Flutter app: WebRTC or RTSP video overlay + virtual dual-axis
-  joystick → joystick packets go over the WebSocket, not MQTT
-- Targets sub-50 ms local-network control latency (per
-  `design.md` §3.2)
-- STUN/TURN fallback for off-LAN clients (deferred to Phase 5)
+> While real-robot bring-up is deferred, everything robot-side below
+> is built **first in `robot_sim`** (`core/RtcSession`, GStreamer
+> `videotestsrc` with a crosshair overlay instead of the camera +
+> VPU). The A55 then reuses `core/`.
+
+- **WebRTC** on the A55 — **KVS WebRTC C SDK** peer, VPU H.264 from a
+  GStreamer `appsink`:
+  video track + `control` (unreliable) and `fire` (reliable) data
+  channels — replaces RTSP + raw TCP (`design.md` §3.4)
+- **Controller lease** (`design.md` §3.3): authority issues ES256
+  lease; robot verifies locally, renews by heartbeat, drops to SAFE
+  on expiry; fire accepted only with valid lease + `armed=true`
+- Signaling + STUN/TURN: **AWS Kinesis Video Streams WebRTC
+  (interim, to be replaced later)** — one signaling channel per
+  robot (robot = master, app = viewer); robot gets AWS creds from
+  its X.509 cert via the IoT credentials provider; `POST
+  /turrets/{id}/rtc-session` returns lease + pre-signed viewer URL
+  + ICE servers (`design.md` §3.4.1). Keep it behind a
+  `SignalingClient` interface on robot and app
+- Flutter app: `flutter_webrtc` video + virtual dual-axis joystick
+- Targets sub-50 ms control latency on the LAN
 
 ## Phase 4 — Computer vision (planned)
 
-- A55 NPU (ETHOS-U65 / Cadence VIP) + TensorRT-Lite pipeline
-- YOLOv8-nano at 30 FPS targeting human detection
+- **Benchmark spike first (can run any time, ideally now):**
+  YOLOv8n INT8 via TFLite + Vela on the **Ethos-U65** NPU at
+  640×640 and 320×320. Result decides the input size / model, and
+  whether any vision must be offloaded
 - RGB-D USB camera ingest; depth fusion gives 3D vectors
   $(x, y, z)$ relative to muzzle
 - Auto-mode loop: `detection → MSG_SET_TARGET → MSG_FIRE (if
-  armed and confidence above threshold)`
+  lease controller is "ai", armed, and confidence above threshold)`
+- Until the real robot is back, `robot_sim` AUTO mode uses
+  synthetic detections so the AI-lease path can be tested
+- Marker (ArUco/AprilTag) detection of other robots — prerequisite
+  for Phase 6 AI play
 
 ## Phase 5 — Production hardening (planned)
 
@@ -292,6 +441,25 @@ on a colleague's laptop.
 - OTA firmware updates for the M33 (mcuboot + image swap)
 - Observability dashboards + alerting
 - Penetration test + threat model
+
+## Phase 6 — Arena (planned)
+
+Full design: [`ARENA.md`](./ARENA.md).
+
+- Edge arena server (same Go codebase as `server/`, SQLite repo,
+  local broker, signaling, NTP, room/game service)
+- Robot ↔ edge pairing (mDNS discovery, owner approval) and broker
+  switch — config only, same topics
+- Rooms `LAN` / `ONLINE` / `MIXED`; cloud lobby + KVS signaling
+  for online players, edge signaling for offline LAN; offline operation with store-and-forward of
+  match results
+- Hybrid control: human ↔ AI lease switching, AI fallback on
+  disconnect
+- Referee camera system on the edge GPU: robot pose (markers), dart
+  tracking, hit attribution (dart colour + `evt/fire` correlation)
+- Arena e-stop, human-in-arena hold-fire, heartbeat chain
+- **Spikes before committing hardware:** referee camera fps /
+  impact detection; edge GPU sizing; arena uplink bandwidth
 
 ---
 
