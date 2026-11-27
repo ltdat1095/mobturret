@@ -46,7 +46,9 @@ services:
       - mosquitto
 
   # Software robot (robot_sim/ owns the Dockerfile). Credentials come from
-  # `go run ./cmd/provision`; MQTT username = robot_id.
+  # `go run ./cmd/provision`; MQTT username = robot_id. For AWS IoT Core set
+  # BROKER_URL=ssl://<ats-endpoint>:8883 and MQTT_CERT_FILE / MQTT_KEY_FILE
+  # (+ optional MQTT_CA_FILE) to paths inside the container (mount them).
   robot-sim:
     profiles: ["sim"]
     build:
@@ -56,9 +58,12 @@ services:
     tty: true
     environment:
       ROBOT_ID: ${ROBOT_ID:-}
-      BROKER_URL: tcp://mosquitto:1883
+      BROKER_URL: ${BROKER_URL:-tcp://mosquitto:1883}
       MQTT_USERNAME: ${MQTT_USERNAME:-}
       MQTT_PASSWORD: ${MQTT_PASSWORD:-}
+      MQTT_CA_FILE: ${MQTT_CA_FILE:-}
+      MQTT_CERT_FILE: ${MQTT_CERT_FILE:-}
+      MQTT_KEY_FILE: ${MQTT_KEY_FILE:-}
     depends_on:
       - mosquitto
 
