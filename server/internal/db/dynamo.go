@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"time"
 
@@ -281,8 +282,14 @@ func (d *Dynamo) SetTelemetry(ctx context.Context, robotID string, doc payload.D
 	return d.setDoc(ctx, robotID, "last_telemetry", doc, seenMs, nil)
 }
 
-func (d *Dynamo) SetStatus(ctx context.Context, robotID, status string, seenMs int64) error {
-	return d.update(ctx, robotID, map[string]types.AttributeValue{"status": s(status)}, seenMs)
+func (d *Dynamo) SetStatus(ctx context.Context, robotID, status string, atMs, seenMs int64) error {
+	err := d.updateIf(ctx, robotID, map[string]types.AttributeValue{"status": s(status), "status_ms": n(atMs)}, seenMs,
+		"attribute_not_exists(#sm) OR #sm <= :at",
+		map[string]string{"#sm": "status_ms"}, map[string]types.AttributeValue{":at": n(atMs)})
+	if errors.Is(err, errConditionFailed) {
+		return ErrStaleStatus
+	}
+	return err
 }
 
 func (d *Dynamo) setDoc(ctx context.Context, robotID, attr string, doc payload.Doc, seenMs int64, extra map[string]types.AttributeValue) error {
@@ -299,6 +306,13 @@ func (d *Dynamo) setDoc(ctx context.Context, robotID, attr string, doc payload.D
 
 // update SETs the given top-level attributes (+ last_seen) on an existing robot.
 func (d *Dynamo) update(ctx context.Context, robotID string, set map[string]types.AttributeValue, seenMs int64) error {
+	return d.updateIf(ctx, robotID, set, seenMs, "", nil, nil)
+}
+
+// updateIf is update with an extra condition (cond, with its own names and
+// values). A failed condition on an existing robot is errConditionFailed.
+func (d *Dynamo) updateIf(ctx context.Context, robotID string, set map[string]types.AttributeValue, seenMs int64,
+	cond string, condNames map[string]string, condValues map[string]types.AttributeValue) error {
 	if seenMs > 0 {
 		set["last_seen"] = n(seenMs)
 	}
@@ -315,19 +329,34 @@ func (d *Dynamo) update(ctx context.Context, robotID string, set map[string]type
 		values[fmt.Sprintf(":v%d", i)] = v
 		i++
 	}
+	condition := "attribute_exists(robot_id)"
+	if cond != "" {
+		condition += " AND (" + cond + ")"
+		maps.Copy(names, condNames)
+		maps.Copy(values, condValues)
+	}
 	_, err := d.c.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName:                 aws.String(d.turretsTable),
 		Key:                       map[string]types.AttributeValue{"robot_id": s(robotID)},
 		UpdateExpression:          aws.String("SET " + expr),
-		ConditionExpression:       aws.String("attribute_exists(robot_id)"),
+		ConditionExpression:       aws.String(condition),
 		ExpressionAttributeNames:  names,
 		ExpressionAttributeValues: values,
 	})
 	if isConditionFailed(err) {
-		return ErrNotFound
+		if cond == "" {
+			return ErrNotFound
+		}
+		// Tell "no such robot" from "extra condition failed".
+		if _, gerr := d.GetTurret(ctx, robotID); gerr != nil {
+			return gerr
+		}
+		return errConditionFailed
 	}
 	return err
 }
+
+var errConditionFailed = errors.New("condition failed")
 
 func turretFromItem(it map[string]types.AttributeValue) (Turret, error) {
 	t := Turret{

@@ -1,0 +1,37 @@
+{
+    "version": "2.0",
+    "routeKey": "$default",
+    "rawPath": "/auth/login",
+    "rawQueryString": "",
+    "headers": {
+        "accept": "application/json",
+        "content-length": "56",
+        "content-type": "application/json",
+        "host": "aaaaaaaaaa.execute-api.ap-southeast-1.amazonaws.com",
+        "user-agent": "Dart/3.6 (dart:io)",
+        "x-amzn-trace-id": "Root=1-6745c0a4-3f1e2d3c4b5a69788796a5b4",
+        "x-forwarded-for": "203.0.113.10",
+        "x-forwarded-port": "443",
+        "x-forwarded-proto": "https"
+    },
+    "requestContext": {
+        "accountId": "123456789012",
+        "apiId": "aaaaaaaaaa",
+        "domainName": "aaaaaaaaaa.execute-api.ap-southeast-1.amazonaws.com",
+        "domainPrefix": "aaaaaaaaaa",
+        "http": {
+            "method": "POST",
+            "path": "/auth/login",
+            "protocol": "HTTP/1.1",
+            "sourceIp": "203.0.113.10",
+            "userAgent": "Dart/3.6 (dart:io)"
+        },
+        "requestId": "CJ1h7gxdSQ0EJ8w=",
+        "routeKey": "$default",
+        "stage": "$default",
+        "time": "27/Nov/2026:08:00:04 +0000",
+        "timeEpoch": 1795766404000
+    },
+    "body": "eyJlbWFpbCI6ImFsaWNlQGV4YW1wbGUuY29tIiwicGFzc3dvcmQiOiJjb3JyZWN0IGhvcnNlIn0=",
+    "isBase64Encoded": true
+}

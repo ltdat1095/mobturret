@@ -11,6 +11,13 @@
 // be sourced: go run ./cmd/provision > robot.env
 //
 // Run from server/ with dynamodb + mosquitto up: go run ./cmd/provision
+//
+// With --iot (Phase 2, AWS) steps 2-3 become: create IoT thing <robot_id>
+// with a new active certificate and the robot policy (--iot-policy /
+// IOT_ROBOT_POLICY), publish the desired document through the IoT Data
+// Plane, write secrets/robots/<robot_id>/{cert,key}.pem and print
+// BROKER_URL, MQTT_CERT_FILE, MQTT_KEY_FILE instead of MQTT_USERNAME /
+// MQTT_PASSWORD (see iot.go).
 package main
 
 import (
@@ -20,12 +27,16 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	awsiot "github.com/aws/aws-sdk-go-v2/service/iot"
 	"github.com/google/uuid"
 
 	"mobturret/server/internal/config"
 	"mobturret/server/internal/db"
+	"mobturret/server/internal/iot"
 	"mobturret/server/internal/logger"
 	"mobturret/server/internal/mosquitto"
 	"mobturret/server/internal/mqtt"
@@ -35,8 +46,16 @@ import (
 func main() {
 	envFile := flag.String("env", ".env", "env file")
 	hwSerial := flag.String("hw-serial", "", "optional hardware serial to record")
+	useIoT := flag.Bool("iot", false, "register on AWS IoT Core (thing + certificate) instead of Mosquitto")
+	policy := flag.String("iot-policy", "", "IoT robot policy name (default IOT_ROBOT_POLICY)")
 	flag.Parse()
-	if err := run(*envFile, *hwSerial); err != nil {
+	var err error
+	if *useIoT {
+		err = runIoT(*envFile, *hwSerial, *policy)
+	} else {
+		err = run(*envFile, *hwSerial)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "provision:", err)
 		os.Exit(1)
 	}
@@ -100,4 +119,43 @@ func run(envFile, hwSerial string) error {
 		return fmt.Errorf("MQTT credentials not active (fix, then restart mosquitto): %w", credErr)
 	}
 	return nil
+}
+
+func runIoT(envFile, hwSerial, policy string) error {
+	cfg, err := config.Load(envFile)
+	if err != nil {
+		return err
+	}
+	log, err := logger.New("warn", "console") // stderr
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	client, err := db.NewClient(ctx, cfg.AWSRegion, cfg.DynamoDBEndpoint)
+	if err != nil {
+		return err
+	}
+	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(cfg.AWSRegion))
+	if err != nil {
+		return err
+	}
+	if policy == "" {
+		policy = cfg.IoTRobotPolicy
+	}
+	p := iotProvisioner{
+		api:  awsiot.NewFromConfig(awsCfg),
+		repo: db.NewDynamo(client, cfg.UsersTable, cfg.TurretsTable),
+		newPub: func(ctx context.Context, endpoint string) (turrets.Publisher, error) {
+			c, err := iot.NewDataPlaneClient(ctx, cfg.AWSRegion, endpoint)
+			if err != nil {
+				return nil, err
+			}
+			return iot.NewPublisher(c), nil
+		},
+		log:        log,
+		secretsDir: filepath.Join("secrets", "robots"),
+	}
+	return p.run(ctx, os.Stdout, hwSerial, policy, cfg.IoTDataEndpoint)
 }

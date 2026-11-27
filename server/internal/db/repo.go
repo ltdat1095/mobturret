@@ -16,6 +16,8 @@ var (
 	ErrAlreadyClaimed = errors.New("robot already claimed")
 	// ErrVersionConflict: the stored desired version is not the expected one.
 	ErrVersionConflict = errors.New("desired version conflict")
+	// ErrStaleStatus: the stored status is newer than the one being set.
+	ErrStaleStatus = errors.New("stored status is newer")
 )
 
 // User is design.md §5.1.1 (push_tokens not used before Phase 2).
@@ -61,5 +63,8 @@ type Turrets interface {
 	// last_seen. Unknown robots yield ErrNotFound (no item is created).
 	SetReported(ctx context.Context, robotID string, doc payload.Doc, seenMs int64) error
 	SetTelemetry(ctx context.Context, robotID string, doc payload.Doc, seenMs int64) error
-	SetStatus(ctx context.Context, robotID, status string, seenMs int64) error
+	// SetStatus stores status with its time atMs (status_ms) unless the
+	// stored status_ms is newer (ErrStaleStatus): on Lambda, status messages
+	// and lifecycle events are not processed in order.
+	SetStatus(ctx context.Context, robotID, status string, atMs, seenMs int64) error
 }

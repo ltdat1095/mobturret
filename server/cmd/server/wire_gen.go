@@ -29,13 +29,18 @@ func initializeApp(ctx context.Context) (*wire.App, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	tokens, err := wire.ProvideTokens(config)
+	tokens, err := wire.ProvideTokens(ctx, config)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
 	client := wire.ProvideMQTTClient(config, logger)
-	service := turrets.NewService(dynamo, client, logger)
+	publisher, err := wire.ProvidePublisher(ctx, config, client)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	service := turrets.NewService(dynamo, publisher, logger)
 	handlersHandlers := handlers.New(dynamo, tokens, service)
 	engine := wire.NewEngine(config, logger, handlersHandlers)
 	mqttIngest, cleanup2, err := wire.ProvideMQTTIngest(ctx, client, service)
