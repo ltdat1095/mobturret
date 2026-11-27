@@ -436,8 +436,8 @@ first real deploy.
 ### P2-M3 — Robot on IoT Core (mTLS)
 
 - [ ] `cmd/provision --iot`: thing + `CreateKeysAndCertificate` + attach policy; writes cert/key to `server/secrets/` (gitignored), prints `BROKER_URL=ssl://<ats-endpoint>:8883`
-- [ ] `robot_sim`: TLS + client cert (`--ca/--cert/--key`, env `MQTT_CA_FILE`/`MQTT_CERT_FILE`/`MQTT_KEY_FILE`), no username/password when a cert is given
-- [ ] `robot_sim/e2e`: a TLS Mosquitto (`require_certificate`, `use_identity_as_username`) mirrors IoT Core's identity rules
+- [x] `robot_sim`: TLS + client cert (`--ca/--cert/--key`, env `MQTT_CA_FILE`/`MQTT_CERT_FILE`/`MQTT_KEY_FILE`), no username/password when a cert is given
+- [x] `robot_sim/e2e`: a TLS Mosquitto (`require_certificate`, `use_identity_as_username`) mirrors IoT Core's identity rules
 
 **Done when:** the sim e2e passes over mTLS against the TLS test broker.
 
