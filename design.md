@@ -130,7 +130,7 @@ plane, only for the current lease holder, only while `armed=true`.
 | `turret/{robot_id}/signal/in`, `signal/out` | Edge ⇄ Robot | 1 | WebRTC signaling for **offline LAN arena** only; online cases use KVS signaling (§3.4.1) |
 | `turret/{robot_id}/req/{name}`, `resp/{name}` | Robot ⇄ Server | 1 | Request/response, e.g. `presign` for clip upload |
 
-* **Desired/reported, not commands.** Desired state carries a monotonically increasing `version`; the robot reports the version it applied. Re-delivery is harmless (idempotent) and a robot that reconnects converges to the latest desired state. On AWS this maps onto the IoT **Device Shadow**.
+* **Desired/reported, not commands.** Desired state carries a monotonically increasing `version`; the robot reports the version it applied. Re-delivery is harmless (idempotent) and a robot that reconnects converges to the latest desired state. On AWS the **same topics** run on IoT Core with retained messages; the Device Shadow is deliberately **not** used (its `$aws/things/…/shadow` topics would differ from Mosquitto and the arena edge broker).
 * **Online/offline** comes from the broker (LWT / IoT lifecycle events), not from the robot asserting `ONLINE`.
 
 ### 3.3 Controller lease
@@ -201,7 +201,7 @@ What the swap then costs: robot/app — config + deleting the KVS adapter; backe
              ◀─push──────── SNS ──▶ FCM / APNs
 
  Robot ──X.509──▶ IoT credentials provider ──▶ temporary STS creds (KVS channel only)
- Robot / Edge ──MQTT mTLS──▶ AWS IoT Core ──▶ Device Shadow (desired/reported)
+ Robot / Edge ──MQTT mTLS──▶ AWS IoT Core ──▶ retained turret/{id}/state/desired|reported (same topics as Mosquitto)
                                          ──▶ Lifecycle events (online/offline)
                                          ──▶ IoT Rules ──▶ Lambda: telemetry_ingest,
                                                                   alert_router,
@@ -229,7 +229,7 @@ A single-table or optimized multi-table schema layout is used to maximize query 
 
 #### 5.1.2 `Turrets` Table
 * **Primary Key:** `robot_id` (String - provisioned UUID)
-* **Attributes:** `owner_id` (String - Reference to `user_id`, empty until claimed), `claim_code_hash` (String), `hw_serial` (String), `status` (String: `ONLINE`, `OFFLINE` — from broker lifecycle), `last_seen` (Timestamp), `desired` / `reported` (Map — mirror of the shadow, Phase 1 only), `last_telemetry` (Map), `firmware_version` (String).
+* **Attributes:** `owner_id` (String - Reference to `user_id`, empty until claimed), `claim_code_hash` (String), `hw_serial` (String), `status` (String: `ONLINE`, `OFFLINE` — from broker lifecycle), `last_seen` (Timestamp), `desired` / `reported` (Map — authority's copy of the retained MQTT documents), `last_telemetry` (Map), `firmware_version` (String).
 
 #### 5.1.3 `UsageLogs` Table
 * **Partition Key (PK):** `robot_id` (String)

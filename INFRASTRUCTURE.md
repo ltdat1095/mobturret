@@ -148,7 +148,7 @@ graph LR
     APIGW --> LambdaMedia
 
     cb2 -.->|"MQTT/mTLS: state/reported,<br/>telemetry, evt/*, status (LWT)"| IoTCore
-    cb2 -.->|"subscribes<br/>turret/&#123;id&#125;/state/desired<br/>(Device Shadow)" | IoTCore
+    cb2 -.->|"subscribes<br/>turret/&#123;id&#125;/state/desired<br/>(retained)" | IoTCore
 
     IoTCore --> TelemetryIngest
     IoTCore --> AlertRouter

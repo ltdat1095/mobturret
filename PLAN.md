@@ -7,7 +7,7 @@ real hardware), even if later features are stubbed.
 | Phase | Theme | Status |
 |---|---|---|
 | **1** | Local development — server + DynamoDB Local + ROS2 on A55 + Flutter | **In progress** |
-| 2 | AWS wiring — replace local stubs with real AWS services | Planned |
+| 2 | AWS wiring — replace local stubs with real AWS services | **In progress** |
 | 3 | Real-time manual mode — WebRTC video + data channels, controller lease, virtual joystick | Planned |
 | 4 | Computer vision — detection on the A55 NPU (Ethos-U65), depth fusion, auto-detect loop | Planned |
 | 5 | Production hardening — security, multi-region, observability, OTA | Planned |
@@ -100,7 +100,7 @@ the milestone is verified end-to-end, not when the code is written.
 | M4 | ✅ verified with the real server | e2e: real server ⇄ Mosquitto ⇄ `robot_sim` — claim, desired v1→v4 applied (~0.6 s visible via API), kill → OFFLINE via LWT (~0.5 s), offline PATCH converges on restart |
 | M5 | ✅ verified (`robot_sim/e2e`, broker-only) | console fire rules, faults, two instances; "different owners" not yet run through the server |
 | M6, M7 | 🟡 implemented, verified only against an in-process fake API | 24 Flutter tests; not yet run on an emulator against the real server |
-| M8 | ⬜ not started | — |
+| M8 | 🟡 script + CI written; CI not yet run (nothing pushed) | `scripts/e2e.sh` 15/15 locally (incl. PATCH `mode=AUTO` → `reported.mode=AUTO`); `.github/workflows/ci.yml`; `docs/run-sheet.md` |
 
 #### M1 — Local dev environment
 
@@ -240,20 +240,22 @@ app's 1 s refresh for *seeing* the result).
 
 #### M8 — End-to-end local integration
 
-- [ ] `docker-compose.yml` runs: DynamoDB Local, Mosquitto, server,
+- [x] `docker-compose.yml` runs: DynamoDB Local, Mosquitto, server,
       and `robot_sim`
-- [ ] `scripts/e2e.sh` (or `make e2e`):
+- [x] `scripts/e2e.sh` (no `make` on the Windows dev box):
   1. `docker compose up -d dynamodb mosquitto server`
   2. seed a user, provision + claim a robot
   3. start `robot_sim` with the provisioned credentials
   4. `curl PATCH /turrets/{id}/desired` to set mode = `AUTO`
   5. verify `robot_sim` reported the new `version`
   6. verify `GET /turrets/{id}` shows `reported.mode=AUTO`
-- [ ] CI runs the e2e script on every PR
-- [ ] Manual run sheet in `docs/run-sheet.md`: exact steps to bring
+- [ ] CI runs the e2e script on every PR — `.github/workflows/ci.yml`
+      written (contracts, server, robot_sim, mobile, e2e + integration);
+      green once it has run on GitHub
+- [x] Manual run sheet in `docs/run-sheet.md`: exact steps to bring
       the full stack up on a fresh laptop
 
-**Done when:** `make e2e` is green on CI and the run sheet works
+**Done when:** `scripts/e2e.sh` is green on CI and the run sheet works
 on a colleague's laptop.
 
 ### Deferred — real-robot bring-up (R0–R2)
@@ -388,22 +390,71 @@ on reconnect the robot converges to the latest desired state.
 
 ---
 
-## Phase 2 — AWS wiring (planned)
+## Phase 2 — AWS wiring (in progress)
 
-- Replace DynamoDB Local with AWS DynamoDB (`server/aws/`)
-- Replace Go HTTP server with the same handlers wrapped as
-  Lambda entry points; deploy via CloudFormation in `server/aws/`
-- Add API Gateway in front of the Lambdas with an ES256 JWT
-  authorizer (signing key in KMS / Secrets Manager)
-- Replace Mosquitto with **AWS IoT Core**: the robot becomes an IoT
-  thing with a per-robot mTLS cert; **same topics** as Phase 1
-  (`design.md` §3.2.1). `state/desired|reported` map onto the
-  Device Shadow; online/offline from IoT lifecycle events
-- Add S3 + SNS for alert clips + push notifications per
-  `design.md` §4.2 (robot-side capture decision, presign over
-  `req/resp` topics)
-- Mobile app: swap base URL to API Gateway; add FCM/APNs for
-  push alerts (still no MQTT in the app)
+Same system as Phase 1, on AWS: DynamoDB, Lambda behind API Gateway,
+**AWS IoT Core** instead of Mosquitto. The robot and the app change
+only their endpoint/credentials; topics and REST contract stay
+(`contracts/`). Everything except P2-M4 is built and tested **without
+an AWS account** (cfn-lint, unit tests, TLS Mosquitto); P2-M4 is the
+first real deploy.
+
+### Decisions (2026-11-27)
+
+| Topic | Decision | Why |
+|---|---|---|
+| Desired/reported on AWS | **Same `turret/{id}/…` topics, IoT Core retained messages — no Device Shadow** | One topic set for Mosquitto, IoT Core and the arena edge broker; robot code unchanged |
+| Online/offline | Robot `status` + LWT as in Phase 1, plus IoT lifecycle `disconnected` event as a backstop | IoT Core LWT works, but lifecycle events also catch keep-alive timeouts |
+| REST on Lambda | **One `api` Lambda running the existing Gin engine** (`aws-lambda-go-api-proxy`), HTTP API `$default` route | "Same code, two runtimes"; per-route Lambdas buy nothing at this size |
+| Auth | Keep the custom **ES256 issuer**, verified in the Gin middleware (no API Gateway authorizer, no Cognito) | Already built and contract-tested; robots/edges verify offline via JWKS |
+| JWT signing key | SSM Parameter Store **SecureString** (`/mobturret/<env>/jwt_es256_pem`), created by the deploy script | Free tier; CloudFormation cannot create SecureStrings |
+| Authority → robot | IoT Data Plane `Publish` (QoS 1, `retain=true`); after each publish re-read the item and republish if a newer version exists | Lambdas run concurrently; the last publish must always carry the newest version |
+| Robot → authority | IoT topic rules → `ingest` Lambda, event `{topic, payload_b64, rx_ms}` → existing ingest logic | Reuses `internal/turrets` ingest; payload passed untouched |
+| Robot identity | Per-robot **thing + X.509 cert** (`cmd/provision --iot`), client ID = thing name = `robot_id`, policy scoped with `${iot:Connection.Thing.ThingName}` | `design.md` §3.6 |
+| IaC | Raw CloudFormation (`server/aws/CLAUDE.md`), Lambdas `provided.al2023` arm64 | No SAM/CDK, as already decided |
+| Region / cost | `ap-southeast-1`; on-demand DynamoDB, HTTP API, no KMS CMK, no NAT | Dev cost ≈ $0 at idle |
+
+### P2-M1 — Server runs on Lambda (no AWS needed to test)
+
+- [ ] `Publisher` interface: Mosquitto (paho) and IoT Data Plane implementations, selected by config
+- [ ] Republish-if-newer after every desired publish (concurrent PATCHes on different Lambda instances)
+- [ ] `cmd/lambda-api`: Gin engine via `aws-lambda-go-api-proxy` (HTTP API payload v2)
+- [ ] `cmd/lambda-ingest`: IoT rule event `{topic, payload_b64, rx_ms}` + lifecycle `disconnected` events → existing ingest
+- [ ] JWT key from SSM SecureString when `JWT_PRIVATE_KEY_SSM_PARAM` is set
+- [ ] Local Phase 1 path unchanged: `scripts/e2e.sh` and integration tests still green
+
+**Done when:** unit tests drive both Lambda entry points with recorded API Gateway / IoT rule events, and the Phase 1 e2e is unchanged.
+
+### P2-M2 — CloudFormation + deploy scripts
+
+- [ ] `server/aws/templates/`: deploy bucket; DynamoDB `Users` (GSI `email-index`) + `Turrets` (GSI `owner-index`); IoT robot policy, topic rules, rule → Lambda permissions; HTTP API + `api`/`ingest` Lambdas + least-privilege roles + log groups
+- [ ] `scripts/package-lambdas.sh` (arm64 `bootstrap` zips → S3), `scripts/deploy.sh <env>` (cfn-lint → deploy stacks in order → SSM key if absent)
+- [ ] `cfn-lint` clean, no `*` actions; CI runs cfn-lint
+
+**Done when:** `cfn-lint` is clean in CI and the templates match the server's table/env contract.
+
+### P2-M3 — Robot on IoT Core (mTLS)
+
+- [ ] `cmd/provision --iot`: thing + `CreateKeysAndCertificate` + attach policy; writes cert/key to `server/secrets/` (gitignored), prints `BROKER_URL=ssl://<ats-endpoint>:8883`
+- [ ] `robot_sim`: TLS + client cert (`--ca/--cert/--key`, env `MQTT_CA_FILE`/`MQTT_CERT_FILE`/`MQTT_KEY_FILE`), no username/password when a cert is given
+- [ ] `robot_sim/e2e`: a TLS Mosquitto (`require_certificate`, `use_identity_as_username`) mirrors IoT Core's identity rules
+
+**Done when:** the sim e2e passes over mTLS against the TLS test broker.
+
+### P2-M4 — First deploy (needs an AWS account)
+
+- [ ] Deploy `dev` to `ap-southeast-1`; provision one robot with `--iot`
+- [ ] `API=https://<api-id>.execute-api… scripts/e2e.sh --remote` (same checks, sim pointed at IoT Core)
+- [ ] App with `--dart-define=API_BASE_URL=<api url>`
+
+**Done when:** the e2e checks pass against AWS and the app shows the sim robot.
+
+### P2-M5 — Alerts, clips, push (needs a Firebase project)
+
+- [ ] `evt/alert` → IoT rule → `alert_router` → SNS → FCM/APNs; `Users.push_tokens`
+- [ ] `req/presign` → `presign` Lambda → `resp/presign`; robot uploads the clip; `SavedMedia`; `GET /media` with pre-signed GETs
+- [ ] `robot_sim` alert + fake clip; app: FCM token registration, notification, gallery
+- [ ] Contracts for `evt/alert` routing, `req|resp/presign`, `/media`, push-token endpoint
 
 ## Phase 3 — Real-time manual mode (planned)
 

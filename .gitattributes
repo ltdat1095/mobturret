@@ -1,2 +1,2 @@
-# Shell scripts must keep LF on Windows checkouts (core.autocrlf=true), or bash fails on .
+# Shell scripts must keep LF on Windows checkouts (core.autocrlf=true), or bash fails on CR.
 *.sh text eol=lf
