@@ -1,0 +1,60 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: MobTurret base - deploy bucket for Lambda zips.
+
+Parameters:
+  Env:
+    Type: String
+    AllowedValues: [dev, prod]
+
+Resources:
+  # Lambda zips land here under lambdas/<git sha>/ (scripts/package-lambdas.sh).
+  # Retained on stack delete: CloudFormation cannot delete a non-empty bucket.
+  DeployBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      Tags:
+        - Key: project
+          Value: mobturret
+        - Key: env
+          Value: !Ref Env
+
+  # TLS only. The Deny on s3:* is the standard pattern; it grants nothing.
+  DeployBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DeployBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt DeployBucket.Arn
+              - !Sub "${DeployBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+Outputs:
+  DeployBucketName:
+    Value: !Ref DeployBucket
+    Export:
+      Name: !Sub mobturret-${Env}-DeployBucketName
