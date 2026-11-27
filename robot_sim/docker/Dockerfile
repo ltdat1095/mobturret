@@ -1,0 +1,28 @@
+# robot_sim — build + runtime image (Ubuntu 22.04).
+# Build context: robot_sim/  (root compose: context ./robot_sim, dockerfile docker/Dockerfile)
+
+# --- dev: toolchain + all build/test deps (also used by e2e/run.sh for ctest) ---
+FROM ubuntu:22.04 AS dev
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential cmake ninja-build \
+        libpaho-mqtt-dev libpaho-mqttpp-dev libssl-dev \
+        nlohmann-json3-dev libspdlog-dev libcli11-dev libgtest-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# --- build: compile + unit tests ---
+FROM dev AS build
+WORKDIR /src
+COPY . .
+RUN cmake --preset=release \
+    && cmake --build --preset=release \
+    && ctest --preset=release
+
+# --- runtime ---
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libpaho-mqttpp3-1 libpaho-mqtt1.3 libspdlog1 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/build/release/apps/robot_sim/robot_sim /usr/local/bin/robot_sim
+ENTRYPOINT ["robot_sim"]

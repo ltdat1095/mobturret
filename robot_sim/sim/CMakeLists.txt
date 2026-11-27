@@ -1,0 +1,3 @@
+add_library(mobturret_sim src/sim_turret.cpp)
+target_include_directories(mobturret_sim PUBLIC include)
+target_link_libraries(mobturret_sim PUBLIC mobturret_core)

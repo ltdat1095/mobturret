@@ -1,0 +1,34 @@
+# Self-contained test stack for robot_sim (not the root compose).
+#   e2e/run.sh                         automated M4/M5 scenario + contract check
+#   docker compose -f e2e/docker-compose.yml run --rm robot-sim   manual console
+# Credentials come from MQ_USERS ("user:pass ..."), set by run.sh; the
+# broker builds its password file in-container (nothing on the host).
+name: rse2e
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: rse2e-broker
+    entrypoint: ["sh", "/mosquitto/config/start.sh"]
+    environment:
+      MQ_USERS: ${MQ_USERS:-}
+    volumes:
+      - ./mosquitto:/mosquitto/config:ro
+    ports:
+      - "11883:1883"
+
+  # Same shape as the root compose `robot-sim` service.
+  robot-sim:
+    profiles: ["manual"]
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: robot_sim:dev
+    stdin_open: true
+    tty: true
+    depends_on: [mosquitto]
+    environment:
+      ROBOT_ID: ${ROBOT_ID:-a1b2c3d4-0000-4000-8000-00000000000a}
+      BROKER_URL: tcp://mosquitto:1883
+      MQTT_USERNAME: ${ROBOT_ID:-a1b2c3d4-0000-4000-8000-00000000000a}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-}

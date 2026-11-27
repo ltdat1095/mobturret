@@ -1,0 +1,3 @@
+build/
+# generated test credentials + captures
+e2e/out/

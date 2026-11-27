@@ -1,0 +1,10 @@
+# Authority (stands in for the Go server in these tests).
+user server
+topic readwrite turret/#
+
+# Robots: MQTT username = robot_id.
+pattern read turret/%u/state/desired
+pattern write turret/%u/state/reported
+pattern write turret/%u/telemetry
+pattern write turret/%u/status
+pattern write turret/%u/evt/#
