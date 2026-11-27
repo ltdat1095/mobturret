@@ -27,7 +27,7 @@ Four pillars — robot (A55 + M33), cloud, edge arena server, mobile (see `desig
 |---|---|---|
 | **Edge robot — A55 (Linux)** | `gun_bot_controller/` (planned) | Vision on the Ethos-U65 NPU, RGB-D ingest, 3D vector calc, MQTT control plane (desired/reported), controller-lease enforcement, WebRTC video + control |
 | **Edge robot — M33 (Zephyr)** | `gun_bot/` | Real-time servo + actuator control; consumes A55 commands over RPMsg; last-line safety limits |
-| **Cloud** | `server/` (planned) | CloudFormation (`server/aws/`) + Go Lambdas (`server/gun_bot_server/`) + IoT Core + DynamoDB + S3 + SNS/FCM/APNs; lobby for online play; WebRTC signaling + TURN via Kinesis Video Streams WebRTC (interim) |
+| **Cloud** | `server/` | CloudFormation (`server/aws/`) + Go server / Lambdas (`server/cmd/`) + IoT Core + DynamoDB + S3 + SNS/FCM/APNs; lobby for online play; WebRTC signaling + TURN via Kinesis Video Streams WebRTC (interim) |
 | **Edge arena server** | (Phase 6, not yet a folder) | 2–4 robot PvP: game/referee authority, local broker, signaling, referee-camera hit detection; online or offline — see `ARENA.md` |
 | **Mobile** | `gun_bot_mobile/` (planned) | Flutter app: auth, telemetry dashboard, manual control (WebRTC + dual virtual joystick), media gallery, push alerts, arena rooms (`LAN`/`ONLINE`/`MIXED`) |
 
@@ -60,13 +60,15 @@ for the Go handlers).
 |---|---|---|
 | `gun_bot/` | **Active** | M33 Zephyr firmware — blaster mechanism (servos + trigger + pusher + lock) |
 | `gun_bot_controller/` | Planned (**deferred**) | A55 Linux userland — vision, networking, cloud, video. Deferred until the M33 RPMsg link works |
-| `robot_sim/` | Planned (Phase 1 M4–M5) | **C++ software robot** — same MQTT / WebRTC contract as the real robot; `core/` is reused by the real `cloud_bridge` later |
-| `server/aws/` | Planned | CloudFormation templates — every AWS resource declared here |
-| `server/gun_bot_server/` | Planned | Go Lambda handlers (one binary each: auth, telemetry_ingest, alert_router, presign_upload, media_list) |
-| `gun_bot_mobile/` | Planned | Flutter app (Riverpod, dio, flutter_webrtc, firebase_messaging) |
+| `robot_sim/` | **Active** (Phase 1 M4–M5, P2-M3 mTLS) | **C++ software robot** — same MQTT / WebRTC contract as the real robot; `core/` is reused by the real `cloud_bridge` later |
+| `server/aws/` | **Built, not deployed** (P2-M2) | CloudFormation templates — every AWS resource declared here |
+| `server/gun_bot_server/` | Placeholder | Superseded for now: the Lambdas are `server/cmd/lambda-api` + `lambda-ingest` in the `server/` module (P2-M1) |
+| `gun_bot_mobile/` | **Active** (Phase 1 M6–M7) | Flutter app (Riverpod, dio, flutter_webrtc, firebase_messaging) |
 
-Only `gun_bot/` is currently buildable. The other folders are
-placeholders — see their stub `CLAUDE.md`s for the planned scope.
+Buildable: `gun_bot/`, `server/`, `robot_sim/`, `gun_bot_mobile/`
+(local stack: `docs/run-sheet.md`, check with `scripts/e2e.sh`).
+`gun_bot_controller/` and `server/gun_bot_server/` are placeholders.
+Nothing is deployed to AWS.
 
 ---
 
@@ -91,9 +93,11 @@ the full environment and deploy steps.
 
 ### Other pillars
 
-Not yet scaffolded with buildable code. When started, each will get a
-top-level `Makefile` / `package.json` / `pubspec.yaml` referenced from
-its own `CLAUDE.md`.
+Local stack (server + DynamoDB Local + Mosquitto + `robot_sim`) and
+the app: `docs/run-sheet.md`; one-shot check: `scripts/e2e.sh`.
+Per-subproject build/test: `server/CLAUDE.md`, `robot_sim/CLAUDE.md`,
+`gun_bot_mobile/CLAUDE.md`, `server/aws/CLAUDE.md` (lint only — no
+deploy without the owner's explicit OK).
 
 ---
 

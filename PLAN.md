@@ -421,7 +421,7 @@ first real deploy.
 - [x] `cmd/lambda-api`: Gin engine via `aws-lambda-go-api-proxy` (HTTP API payload v2)
 - [x] `cmd/lambda-ingest`: IoT rule event `{topic, payload_b64, rx_ms}` + lifecycle `disconnected` events → existing ingest
 - [x] JWT key from SSM SecureString when `JWT_PRIVATE_KEY_SSM_PARAM` is set
-- [ ] Local Phase 1 path unchanged: `scripts/e2e.sh` and integration tests still green
+- [x] Local Phase 1 path unchanged: `scripts/e2e.sh` (15/15) and integration tests still green after the merge
 
 **Done when:** unit tests drive both Lambda entry points with recorded API Gateway / IoT rule events, and the Phase 1 e2e is unchanged.
 
