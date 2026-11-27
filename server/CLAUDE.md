@@ -1,9 +1,11 @@
 # server — Cloud backend subproject
 
-**Status: Phase 1 local server (M1–M3) built** — Go module at
-`server/` (`cmd/server`, `cmd/devinit`, `cmd/provision`,
-`internal/…`). `aws/` and `gun_bot_server/` (Phase 2) are still
-placeholders. Setup and commands: [Phase 1 — run it](#phase-1--run-it).
+**Status: Phase 1 local server (M1–M3) built; Phase 2 P2-M1 (Lambda
+entry points) built** — Go module at `server/` (`cmd/server`,
+`cmd/devinit`, `cmd/provision`, `cmd/lambda-api`, `cmd/lambda-ingest`,
+`internal/…`). `gun_bot_server/` is still a placeholder. Setup and
+commands: [Phase 1 — run it](#phase-1--run-it),
+[Phase 2 — Lambda](#phase-2--lambda-p2-m1).
 
 Serverless AWS backend for MobTurret. Receives telemetry and alerts
 from the edge robot via AWS IoT Core, fans them out to the Flutter
@@ -85,14 +87,16 @@ per-handler code map.
 - **DynamoDB client:** `aws-sdk-go-v2/service/dynamodb`, endpoint
   URL pointed at `http://localhost:8181` in dev via Viper
 
-## Module layout (as built, M1–M3)
+## Module layout (as built, M1–M3 + P2-M1)
 
 ```
 server/
 ├── cmd/
 │   ├── server/                       # main.go + wire.go (injector) + wire_gen.go (generated, committed)
 │   ├── devinit/                      # dev bootstrap: .env, ES256 key, server Mosquitto user
-│   └── provision/                    # register a robot (M3), prints KEY=VALUE credentials
+│   ├── provision/                    # register a robot (M3), prints KEY=VALUE credentials; --iot = IoT thing + cert (P2-M3)
+│   ├── lambda-api/                   # P2-M1: same Gin engine on Lambda (HTTP API payload 2.0), publisher = IoT Data Plane
+│   └── lambda-ingest/                # P2-M1: IoT topic-rule events + lifecycle `disconnected` → turrets ingest
 ├── internal/
 │   ├── wire/                         # Wire provider set (providers.go) + Gin engine (server.go)
 │   ├── config/                       # Config struct + Viper defaults
@@ -104,9 +108,11 @@ server/
 │   │   └── auth.go                   # ES256 bearer verify
 │   ├── auth/                         # ES256 key load, JWT issue/verify, JWKS
 │   ├── db/                           # db.Users / db.Turrets interfaces + DynamoDB impl (SQLite for the arena edge later)
+│   │   └── memdb/                    # test-only in-memory Users + Turrets (unit tests, no DynamoDB Local)
 │   ├── payload/                      # contracts/mqtt payloads: typed desired, tolerant validation of reported/telemetry/status
-│   ├── turrets/                      # authority logic: provision, claim, PATCH desired (versioned), MQTT ingest
+│   ├── turrets/                      # authority logic: provision, claim, PATCH desired (versioned, republish-if-newer), ingest, lifecycle
 │   ├── mqtt/                         # paho.golang autopaho connection (publish desired, subscribe robot topics)
+│   ├── iot/                          # IoT Data Plane publisher (PUBLISHER=iot)
 │   ├── mosquitto/                    # dev broker password file ($7$ PBKDF2-SHA512) + SIGHUP reload
 │   ├── contracttest/                 # test-only: validates against ../contracts (jsonschema v6)
 │   └── integration/                  # tests against real DynamoDB Local + Mosquitto
@@ -184,12 +190,22 @@ messages and passwd entries.
   logged and dropped. Only the latest value is stored. `last_seen` is
   the server receive time of any robot message, except retained
   messages replayed on (re)subscribe.
+- **Status ordering:** every status write stores its time in
+  `status_ms` (receive time; on Lambda the IoT rule's `rx_ms`, or the
+  lifecycle event's `timestamp`) and is conditional on
+  `status_ms <= :at`, so an older status (a late LWT, a late
+  `disconnected` event after a reconnect) never overwrites a newer
+  one (`db.ErrStaleStatus`, logged at info and dropped).
 - **Desired version:** read → merge → conditional write
   `desired.version = :prev` (retry with backoff on conflict), then
   publish the full document QoS 1 retained. A per-robot in-process
-  lock keeps retained publishes in version order. If the publish fails
-  after the write, PATCH returns 500 and the next PATCH publishes a
-  newer full document.
+  lock keeps retained publishes in version order within one process;
+  across processes (Lambda instances) each writer re-reads the item
+  after its publish and republishes the stored document while it is
+  newer than the last one it published (at most 5 re-reads), so the
+  last retained publish always carries the newest version. If the
+  publish fails after the write, PATCH returns 500 and the next PATCH
+  publishes a newer full document.
 - **REST bodies are strict** (OpenAPI `additionalProperties: false`):
   unknown fields and `null` values → 400 `VALIDATION_FAILED`, so
   `{"fire": true}` can never be accepted. A malformed `robot_id` in a
@@ -205,13 +221,84 @@ messages and passwd entries.
   `last_telemetry` are DynamoDB Maps mirroring the JSON exactly
   (nulls preserved).
 
-**Same code, two runtimes.** The handlers in `internal/handlers/`
-are written against `internal/wire`-provided dependencies. The
-local server wires them into a Gin engine; the Lambda runtime
-(`server/gun_bot_server/cmd/<handler>/main.go`) re-wraps the same
-handler functions as `lambda.Start(...)` with a stripped-down Wire
-set (no HTTP, no Viper — Lambda env vars + `os.Getenv` instead).
-See [`./gun_bot_server/CLAUDE.md`](./gun_bot_server/CLAUDE.md).
+**Same code, two runtimes.** `cmd/server` (Wire) and
+`cmd/lambda-api` (plain calls to the same `internal/wire` providers)
+build the same Gin engine, config (Viper, env vars only on Lambda) and
+`turrets.Service`; only the publisher differs. `cmd/lambda-ingest`
+feeds the same `turrets` ingest as the MQTT subscription.
+
+## Phase 2 — Lambda (P2-M1)
+
+No AWS account is needed to build or test this; P2-M4 is the first
+real deploy (`server/aws/`).
+
+```bash
+# Lambda binaries (provided.al2023, arm64): one `bootstrap` per zip
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -tags lambda.norpc -o bootstrap ./cmd/lambda-api
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -tags lambda.norpc -o bootstrap ./cmd/lambda-ingest
+go test ./cmd/lambda-api ./cmd/lambda-ingest   # recorded events in cmd/*/testdata
+```
+
+| Binary | Trigger | What it does |
+|---|---|---|
+| `cmd/lambda-api` | API Gateway HTTP API, `$default` route, payload format **2.0** | Gin engine via `aws-lambda-go-api-proxy` (`ginadapter.NewV2`). CORS stays in Gin: preflight `OPTIONS` reaches the Lambda through `$default`. Needs `PUBLISHER=iot` (no MQTT client) |
+| `cmd/lambda-ingest` | IoT topic rules (async invoke) | Robot messages and lifecycle events, see below |
+
+**Env keys** (set by the CloudFormation stack; all documented in
+`.env.example`): `LOG_FORMAT=json`, `LOG_LEVEL`, `USERS_TABLE`,
+`TURRETS_TABLE`, `JWT_ISSUER`, `JWT_TTL`, `CORS_ALLOW_ORIGINS`,
+`JWT_PRIVATE_KEY_SSM_PARAM`, `PUBLISHER=iot`, `IOT_DATA_ENDPOINT`,
+`DYNAMODB_CREATE_TABLES=false`; `AWS_REGION` comes from Lambda.
+There is no `.env` on Lambda; `config.Load(".env")` then reads env
+vars only. `lambda-ingest` uses only the log, table and region keys.
+
+- **Publisher** (`PUBLISHER`): `mqtt` (default, `internal/mqtt`) or
+  `iot` (`internal/iot`: IoT Data Plane `Publish`, QoS 1,
+  `retain=true`, topic `turret/{id}/state/desired`, same JSON as the
+  MQTT path) at `IOT_DATA_ENDPOINT`. `cmd/server` accepts both but
+  still ingests over MQTT.
+- **JWT key:** `JWT_PRIVATE_KEY_SSM_PARAM` set → SSM `GetParameter`
+  with decryption (SecureString, e.g. `/mobturret/dev/jwt_es256_pem`),
+  same P-256 check and `kid` as the file. Missing / wrong key → the
+  Lambda fails at init.
+- **Ingest events** (`lambda-ingest`):
+  - Robot messages — rules
+    `SELECT encode(*, 'base64') AS payload_b64, topic() AS topic, timestamp() AS rx_ms FROM 'turret/+/state/reported'`
+    (same for `turret/+/telemetry`, `turret/+/status`) →
+    `{"topic","payload_b64","rx_ms"}` → `Service.IngestAt` with
+    `retained=false`, `rx_ms` as receive time (`last_seen`,
+    `status_ms`).
+  - Lifecycle — rule `SELECT * FROM '$aws/events/presence/disconnected/+'`
+    → `Service.Disconnected(clientId, timestamp)`: marks the robot
+    OFFLINE unless its stored status is newer (see *Status ordering*).
+    Non-robot client IDs (the server, tools) and unknown robots are
+    ignored; `disconnectReason: DUPLICATE_CLIENT_ID` is ignored (a
+    newer session of the same robot kicked the old one).
+  - Malformed events / payloads are logged and dropped (return nil);
+    only storage errors are returned, so Lambda retries.
+- **Robot on IoT Core** (`cmd/provision --iot`, P2-M3): needs AWS
+  credentials. Use `-env ""` so a dev `.env` (DynamoDB Local
+  endpoint) is not read, and set `AWS_REGION`, `USERS_TABLE`,
+  `TURRETS_TABLE`, `IOT_ROBOT_POLICY` (or `--iot-policy`;
+  stack export `mobturret-<env>-robot`):
+
+  ```bash
+  AWS_REGION=ap-southeast-1 TURRETS_TABLE=… USERS_TABLE=… \
+    go run ./cmd/provision --iot -env "" --iot-policy mobturret-dev-robot > secrets/robot-iot.env
+  #   ROBOT_ID / CLAIM_CODE / CLAIM_QR   as without --iot
+  #   BROKER_URL=ssl://<prefix>-ats.iot.<region>.amazonaws.com:8883   (iot:DescribeEndpoint, iot:Data-ATS)
+  #   MQTT_CERT_FILE=server/secrets/robots/<robot_id>/cert.pem          (relative to the repo root)
+  #   MQTT_KEY_FILE=server/secrets/robots/<robot_id>/key.pem
+  ```
+
+  Steps: Turrets item + claim code (unchanged) → initial desired via
+  the IoT Data Plane (`IOT_DATA_ENDPOINT`, else the ATS endpoint) →
+  `CreateThing` (`<robot_id>`) → `CreateKeysAndCertificate`
+  (active) → cert/key written (0600, gitignored `secrets/`) →
+  `AttachPolicy` → `AttachThingPrincipal`. No Mosquitto passwd entry.
+  On an IoT error the claim lines are still printed (the code is shown
+  once) and the key stays on disk. Without `--iot` the output is
+  unchanged. The Amazon root CA for the robot is not downloaded.
 
 ## Open questions still to settle
 

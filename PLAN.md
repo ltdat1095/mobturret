@@ -416,11 +416,11 @@ first real deploy.
 
 ### P2-M1 — Server runs on Lambda (no AWS needed to test)
 
-- [ ] `Publisher` interface: Mosquitto (paho) and IoT Data Plane implementations, selected by config
-- [ ] Republish-if-newer after every desired publish (concurrent PATCHes on different Lambda instances)
-- [ ] `cmd/lambda-api`: Gin engine via `aws-lambda-go-api-proxy` (HTTP API payload v2)
-- [ ] `cmd/lambda-ingest`: IoT rule event `{topic, payload_b64, rx_ms}` + lifecycle `disconnected` events → existing ingest
-- [ ] JWT key from SSM SecureString when `JWT_PRIVATE_KEY_SSM_PARAM` is set
+- [x] `Publisher` interface: Mosquitto (paho) and IoT Data Plane implementations, selected by config
+- [x] Republish-if-newer after every desired publish (concurrent PATCHes on different Lambda instances)
+- [x] `cmd/lambda-api`: Gin engine via `aws-lambda-go-api-proxy` (HTTP API payload v2)
+- [x] `cmd/lambda-ingest`: IoT rule event `{topic, payload_b64, rx_ms}` + lifecycle `disconnected` events → existing ingest
+- [x] JWT key from SSM SecureString when `JWT_PRIVATE_KEY_SSM_PARAM` is set
 - [ ] Local Phase 1 path unchanged: `scripts/e2e.sh` and integration tests still green
 
 **Done when:** unit tests drive both Lambda entry points with recorded API Gateway / IoT rule events, and the Phase 1 e2e is unchanged.
@@ -435,7 +435,7 @@ first real deploy.
 
 ### P2-M3 — Robot on IoT Core (mTLS)
 
-- [ ] `cmd/provision --iot`: thing + `CreateKeysAndCertificate` + attach policy; writes cert/key to `server/secrets/` (gitignored), prints `BROKER_URL=ssl://<ats-endpoint>:8883`
+- [x] `cmd/provision --iot`: thing + `CreateKeysAndCertificate` + attach policy; writes cert/key to `server/secrets/` (gitignored), prints `BROKER_URL=ssl://<ats-endpoint>:8883`
 - [ ] `robot_sim`: TLS + client cert (`--ca/--cert/--key`, env `MQTT_CA_FILE`/`MQTT_CERT_FILE`/`MQTT_KEY_FILE`), no username/password when a cert is given
 - [ ] `robot_sim/e2e`: a TLS Mosquitto (`require_certificate`, `use_identity_as_username`) mirrors IoT Core's identity rules
 
