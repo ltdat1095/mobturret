@@ -443,6 +443,9 @@ first real deploy.
 
 ### P2-M4 — First deploy (needs an AWS account)
 
+> **On hold (2026-11-27): no deploy until the owner explicitly allows it.**
+> Everything before this milestone is built and verified offline only.
+
 - [ ] Deploy `dev` to `ap-southeast-1`; provision one robot with `--iot`
 - [ ] `API=https://<api-id>.execute-api… scripts/e2e.sh --remote` (same checks, sim pointed at IoT Core)
 - [ ] App with `--dart-define=API_BASE_URL=<api url>`
