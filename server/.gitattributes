@@ -1,0 +1,2 @@
+# .env files are parsed by docker compose (env_file) and Viper: keep LF.
+.env.example text eol=lf

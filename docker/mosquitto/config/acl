@@ -1,0 +1,13 @@
+# MobTurret topic ACL (design.md §3.2.1). Shared convention with robot_sim:
+# do not change without updating robot_sim/ and server/.
+
+# Server = authority: full access to the robot tree.
+user mobturret-server
+topic readwrite turret/#
+
+# Robots: MQTT username = robot_id (UUID); %u is substituted per connection.
+pattern read turret/%u/state/desired
+pattern write turret/%u/state/reported
+pattern write turret/%u/telemetry
+pattern write turret/%u/status
+pattern write turret/%u/evt/#

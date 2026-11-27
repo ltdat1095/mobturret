@@ -1,0 +1,67 @@
+# MobTurret Phase 1 local stack (PLAN.md M1/M3/M8).
+#
+# First time:   cd server && go run ./cmd/devinit && cd ..
+# Up:           docker compose up -d --build
+# Provision:    cd server && go run ./cmd/provision > secrets/robot.env
+# Sim robot:    (set -a; . server/secrets/robot.env; docker compose --profile sim run --rm robot-sim)
+name: mobturret
+
+services:
+  dynamodb:
+    image: amazon/dynamodb-local:3.3.0
+    # -sharedDb: one database regardless of the client's credentials/region,
+    # so the host CLIs and the server container see the same tables.
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/home/dynamodblocal/data"]
+    working_dir: /home/dynamodblocal
+    user: root # the named volume is root-owned
+    ports:
+      - "8181:8000"
+    volumes:
+      - dynamodb-data:/home/dynamodblocal/data
+
+  mosquitto:
+    image: eclipse-mosquitto:2.0.21
+    ports:
+      - "1883:1883"
+    volumes:
+      # mosquitto.conf + acl (committed) + passwd (generated, gitignored)
+      - ./docker/mosquitto/config:/mosquitto/config:ro
+      - mosquitto-data:/mosquitto/data
+
+  server:
+    build: ./server
+    ports:
+      - "8080:8080"
+    env_file:
+      - path: ./server/.env
+        required: true
+    environment:
+      DYNAMODB_ENDPOINT: http://dynamodb:8000
+      MQTT_BROKER_URL: tcp://mosquitto:1883
+      JWT_PRIVATE_KEY_FILE: /app/secrets/jwt_es256.pem
+    volumes:
+      - ./server/secrets:/app/secrets:ro
+    depends_on:
+      - dynamodb
+      - mosquitto
+
+  # Software robot (robot_sim/ owns the Dockerfile). Credentials come from
+  # `go run ./cmd/provision`; MQTT username = robot_id.
+  robot-sim:
+    profiles: ["sim"]
+    build:
+      context: ./robot_sim
+      dockerfile: docker/Dockerfile
+    stdin_open: true
+    tty: true
+    environment:
+      ROBOT_ID: ${ROBOT_ID:-}
+      BROKER_URL: tcp://mosquitto:1883
+      MQTT_USERNAME: ${MQTT_USERNAME:-}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-}
+    depends_on:
+      - mosquitto
+
+volumes:
+  dynamodb-data:
+  mosquitto-data:
