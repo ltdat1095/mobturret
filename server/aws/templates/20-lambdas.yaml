@@ -1,0 +1,230 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: MobTurret Lambdas - api (Gin engine behind HTTP API) and ingest (IoT rules), with roles and log groups.
+
+# Binaries: server/cmd/lambda-api and server/cmd/lambda-ingest, built and
+# uploaded by scripts/package-lambdas.sh. Triggers live in 30-api (HTTP API)
+# and 40-iot (topic rules), which import the function ARNs exported here.
+
+Parameters:
+  Env:
+    Type: String
+    AllowedValues: [dev, prod]
+  ApiCodeKey:
+    Type: String
+    Description: S3 key of the api zip in the deploy bucket (lambdas/<git sha>/api.zip).
+    AllowedPattern: "^lambdas/[0-9a-f]+/api\\.zip$"
+  IngestCodeKey:
+    Type: String
+    Description: S3 key of the ingest zip in the deploy bucket (lambdas/<git sha>/ingest.zip).
+    AllowedPattern: "^lambdas/[0-9a-f]+/ingest\\.zip$"
+  IotDataEndpoint:
+    Type: String
+    Description: IoT Core data endpoint host (aws iot describe-endpoint --endpoint-type iot:Data-ATS); CloudFormation cannot look it up.
+    AllowedPattern: "^[a-z0-9]+-ats\\.iot\\.[a-z0-9-]+\\.amazonaws\\.com(\\.cn)?$"
+  CorsAllowOrigins:
+    Type: String
+    Description: Comma-separated CORS origins for the Gin engine (CORS_ALLOW_ORIGINS).
+  JwtTtl:
+    Type: String
+    Default: 24h
+  LogLevel:
+    Type: String
+    Default: info
+    AllowedValues: [debug, info, warn, error]
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365]
+
+Resources:
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub /aws/lambda/mobturret-${Env}-api
+      RetentionInDays: !Ref LogRetentionDays
+
+  IngestLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub /aws/lambda/mobturret-${Env}-ingest
+      RetentionInDays: !Ref LogRetentionDays
+
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: api
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt ApiLogGroup.Arn
+              - Sid: Tables
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                Resource:
+                  - Fn::ImportValue: !Sub mobturret-${Env}-UsersTableArn
+                  - Fn::ImportValue: !Sub mobturret-${Env}-TurretsTableArn
+              - Sid: Indexes
+                Effect: Allow
+                Action: dynamodb:Query
+                Resource:
+                  - !Sub
+                    - "${Arn}/index/email-index"
+                    - Arn:
+                        Fn::ImportValue: !Sub mobturret-${Env}-UsersTableArn
+                  - !Sub
+                    - "${Arn}/index/owner-index"
+                    - Arn:
+                        Fn::ImportValue: !Sub mobturret-${Env}-TurretsTableArn
+              - Sid: JwtKey
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/mobturret/${Env}/jwt_es256_pem
+              # The parameter is encrypted with the AWS managed key alias/aws/ssm,
+              # whose ARN is not known up front; the conditions pin the grant to
+              # SSM decrypting exactly this parameter.
+              - Sid: JwtKeyDecrypt
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+                    kms:EncryptionContext:PARAMETER_ARN: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/mobturret/${Env}/jwt_es256_pem
+              - Sid: PublishDesired
+                Effect: Allow
+                Action:
+                  - iot:Publish
+                  - iot:RetainPublish
+                Resource: !Sub arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/turret/*/state/desired
+
+  IngestRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ingest
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt IngestLogGroup.Arn
+              - Sid: Turrets
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                Resource:
+                  Fn::ImportValue: !Sub mobturret-${Env}-TurretsTableArn
+
+  ApiFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub mobturret-${Env}-api
+      Runtime: provided.al2023
+      Architectures: [arm64]
+      Handler: bootstrap
+      MemorySize: 256
+      Timeout: 15
+      Role: !GetAtt ApiRole.Arn
+      Code:
+        S3Bucket:
+          Fn::ImportValue: !Sub mobturret-${Env}-DeployBucketName
+        S3Key: !Ref ApiCodeKey
+      LoggingConfig:
+        LogGroup: !Ref ApiLogGroup
+      Environment:
+        Variables:
+          LOG_FORMAT: json
+          LOG_LEVEL: !Ref LogLevel
+          USERS_TABLE:
+            Fn::ImportValue: !Sub mobturret-${Env}-UsersTableName
+          TURRETS_TABLE:
+            Fn::ImportValue: !Sub mobturret-${Env}-TurretsTableName
+          JWT_ISSUER: !Sub mobturret-${Env}
+          JWT_TTL: !Ref JwtTtl
+          JWT_PRIVATE_KEY_SSM_PARAM: !Sub /mobturret/${Env}/jwt_es256_pem
+          CORS_ALLOW_ORIGINS: !Ref CorsAllowOrigins
+          PUBLISHER: iot
+          IOT_DATA_ENDPOINT: !Sub https://${IotDataEndpoint}
+          DYNAMODB_CREATE_TABLES: "false"
+      Tags:
+        - Key: project
+          Value: mobturret
+        - Key: env
+          Value: !Ref Env
+
+  IngestFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub mobturret-${Env}-ingest
+      Runtime: provided.al2023
+      Architectures: [arm64]
+      Handler: bootstrap
+      MemorySize: 128
+      Timeout: 10
+      Role: !GetAtt IngestRole.Arn
+      Code:
+        S3Bucket:
+          Fn::ImportValue: !Sub mobturret-${Env}-DeployBucketName
+        S3Key: !Ref IngestCodeKey
+      LoggingConfig:
+        LogGroup: !Ref IngestLogGroup
+      Environment:
+        Variables:
+          LOG_FORMAT: json
+          LOG_LEVEL: !Ref LogLevel
+          USERS_TABLE:
+            Fn::ImportValue: !Sub mobturret-${Env}-UsersTableName
+          TURRETS_TABLE:
+            Fn::ImportValue: !Sub mobturret-${Env}-TurretsTableName
+          PUBLISHER: iot
+          IOT_DATA_ENDPOINT: !Sub https://${IotDataEndpoint}
+          DYNAMODB_CREATE_TABLES: "false"
+      Tags:
+        - Key: project
+          Value: mobturret
+        - Key: env
+          Value: !Ref Env
+
+Outputs:
+  ApiFunctionArn:
+    Value: !GetAtt ApiFunction.Arn
+    Export:
+      Name: !Sub mobturret-${Env}-ApiFunctionArn
+  IngestFunctionArn:
+    Value: !GetAtt IngestFunction.Arn
+    Export:
+      Name: !Sub mobturret-${Env}-IngestFunctionArn

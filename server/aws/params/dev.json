@@ -1,0 +1,7 @@
+{
+  "Region": "ap-southeast-1",
+  "LogRetentionDays": "14",
+  "LogLevel": "info",
+  "JwtTtl": "24h",
+  "CorsAllowOrigins": "*"
+}

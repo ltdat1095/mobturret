@@ -427,9 +427,9 @@ first real deploy.
 
 ### P2-M2 — CloudFormation + deploy scripts
 
-- [ ] `server/aws/templates/`: deploy bucket; DynamoDB `Users` (GSI `email-index`) + `Turrets` (GSI `owner-index`); IoT robot policy, topic rules, rule → Lambda permissions; HTTP API + `api`/`ingest` Lambdas + least-privilege roles + log groups
-- [ ] `scripts/package-lambdas.sh` (arm64 `bootstrap` zips → S3), `scripts/deploy.sh <env>` (cfn-lint → deploy stacks in order → SSM key if absent)
-- [ ] `cfn-lint` clean, no `*` actions; CI runs cfn-lint
+- [x] `server/aws/templates/`: deploy bucket; DynamoDB `Users` (GSI `email-index`) + `Turrets` (GSI `owner-index`); IoT robot policy, topic rules, rule → Lambda permissions; HTTP API + `api`/`ingest` Lambdas + least-privilege roles + log groups
+- [x] `scripts/package-lambdas.sh` (arm64 `bootstrap` zips → S3), `scripts/deploy.sh <env>` (cfn-lint → deploy stacks in order → SSM key if absent)
+- [x] `cfn-lint` clean, no `*` actions; CI runs cfn-lint
 
 **Done when:** `cfn-lint` is clean in CI and the templates match the server's table/env contract.
 

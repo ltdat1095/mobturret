@@ -35,6 +35,15 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
+  cfn_lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install cfn-lint==1.51.5
+      - run: cfn-lint --regions ap-southeast-1 --include-checks I -- server/aws/templates/*.yaml
+
   robot_sim:
     runs-on: ubuntu-24.04
     steps:
