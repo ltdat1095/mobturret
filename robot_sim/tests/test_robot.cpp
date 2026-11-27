@@ -193,7 +193,7 @@ TEST_F(RobotTest, FaultStartedOfflineIsAlertedAfterReconnect) {
 
 TEST_F(RobotTest, TelemetryRateFollowsDesiredConfig) {
   run_ms(2000);
-  EXPECT_EQ(on("telemetry").size(), 4u);  // default 2 Hz
+  EXPECT_EQ(on("telemetry").size(), 5u);  // default 2 Hz: t = 50, 500, 1000, 1500, 2000 ms
   EXPECT_EQ(on("telemetry").back().qos, 0);
   robot.on_desired(desired(1, "SAFE", false, R"(,"config":{"telemetry_hz":10})"));
   sent.clear();

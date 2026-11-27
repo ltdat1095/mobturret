@@ -31,16 +31,16 @@ class ControlPlane {
   ControlPlane(const ControlPlane&) = delete;
   ControlPlane& operator=(const ControlPlane&) = delete;
 
-  // Set before the first poll(). on_desired runs on the MQTT thread.
+  // Set before the first poll(). Both run inside poll(), on its thread.
   void set_on_connected(std::function<void()> cb);
   void set_on_desired(std::function<void(const std::string& payload)> cb);
 
   // Drive (re)connection. Call periodically from one thread.
   void poll();
 
-  // Fault injection: drop the connection so the broker publishes the LWT
-  // (MQTT v5 "disconnect with will message"), stay offline for `seconds`,
-  // then reconnect. Thread-safe; executed by the next poll().
+  // Fault injection: publish the LWT payload (retained OFFLINE), drop the
+  // connection, stay offline for `seconds`, then reconnect. Thread-safe;
+  // executed by the next poll().
   void drop_for(int seconds);
 
   // Publish under turret/{id}/<subtopic>. False if not connected.

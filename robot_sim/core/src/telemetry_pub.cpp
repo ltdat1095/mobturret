@@ -11,7 +11,9 @@ void TelemetryPub::set_hz(double hz) {
 
 bool TelemetryPub::due(int64_t now_ms) {
   if (now_ms < next_ms_) return false;
-  next_ms_ = now_ms + static_cast<int64_t>(1000.0 / hz_);
+  const auto period = static_cast<int64_t>(1000.0 / hz_);
+  // Keep the cadence (no drift from tick jitter); resync after a long gap.
+  next_ms_ = now_ms - next_ms_ > period ? now_ms + period : next_ms_ + period;
   return true;
 }
 

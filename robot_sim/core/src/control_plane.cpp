@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <deque>
+#include <mutex>
 
 #include <mqtt/async_client.h>
 #include <spdlog/spdlog.h>
@@ -23,6 +25,12 @@ struct ControlPlane::Impl {
   std::atomic<int> drop_request{-1};
   Clock::time_point next_attempt{};
   bool was_connected = false;
+  // Desired payloads from the MQTT thread, handed over in poll(). Calling
+  // the handler directly from the paho callback deadlocks: paho holds its
+  // own mutex there while the handler may wait for a lock whose holder
+  // is publishing (and so waiting for paho's mutex).
+  std::mutex inbox_m;
+  std::deque<std::string> inbox;
 
   explicit Impl(ControlPlaneConfig c)
       : cfg(std::move(c)),
@@ -67,8 +75,9 @@ ControlPlane::ControlPlane(ControlPlaneConfig cfg) : impl_(std::make_unique<Impl
     spdlog::warn("MQTT connection lost{}{}", cause.empty() ? "" : ": ", cause);
   });
   impl_->cli.set_message_callback([this](mqtt::const_message_ptr msg) {
-    if (msg->get_topic() == impl_->prefix + "state/desired" && impl_->on_desired)
-      impl_->on_desired(msg->to_string());
+    if (msg->get_topic() != impl_->prefix + "state/desired") return;
+    std::lock_guard<std::mutex> lk(impl_->inbox_m);
+    impl_->inbox.push_back(msg->to_string());
   });
 }
 
@@ -83,14 +92,23 @@ void ControlPlane::poll() {
   Impl& p = *impl_;
   const auto now = Clock::now();
 
+  std::deque<std::string> inbox;
+  {
+    std::lock_guard<std::mutex> lk(p.inbox_m);
+    inbox.swap(p.inbox);
+  }
+  for (const auto& payload : inbox)
+    if (p.on_desired) p.on_desired(payload);
+
   const int drop = p.drop_request.exchange(-1);
   if (drop >= 0) {
     if (p.cli.is_connected()) {
+      // Ideally MQTT v5 DISCONNECT 0x04 (with will), but paho-mqttpp3 1.2.0
+      // never sends the reason code (v3 disconnect struct). Publish the
+      // LWT's exact payload instead; consumers see the same retained OFFLINE.
       try {
-        auto opts = mqtt::disconnect_options_builder()
-                        .reason_code(mqtt::ReasonCode::DISCONNECT_WITH_WILL_MESSAGE)
-                        .finalize();
-        p.cli.disconnect(opts)->wait_for(2s);
+        p.cli.publish(p.prefix + "status", status_payload(false, std::nullopt).dump(), 1, true)->wait_for(2s);
+        p.cli.disconnect()->wait_for(2s);
       } catch (const mqtt::exception& e) {
         spdlog::warn("drop: {}", e.what());
       }
