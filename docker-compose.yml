@@ -2,9 +2,8 @@
 #
 # First time:   cd server && go run ./cmd/devinit && cd ..
 # Up:           docker compose up -d --build
-# Provision:    cd server && go run ./cmd/provision
-# Sim robot:    ROBOT_ID=... MQTT_USERNAME=... MQTT_PASSWORD=... \
-#                 docker compose --profile sim run --rm robot-sim
+# Provision:    cd server && go run ./cmd/provision > secrets/robot.env
+# Sim robot:    (set -a; . server/secrets/robot.env; docker compose --profile sim run --rm robot-sim)
 name: mobturret
 
 services:

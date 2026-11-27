@@ -6,7 +6,8 @@
 //  3. adds MQTT credentials (username = robot_id) to the Mosquitto password
 //     file and reloads the broker
 //
-// It prints KEY=VALUE lines on stdout (logs go to stderr), so the output can
+// It prints KEY=VALUE lines on stdout (logs go to stderr), including
+// CLAIM_QR = the claim QR JSON {"robot_id","claim_code"}, so the output can
 // be sourced: go run ./cmd/provision > robot.env
 //
 // Run from server/ with dynamodb + mosquitto up: go run ./cmd/provision
@@ -15,6 +16,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -86,8 +88,14 @@ func run(envFile, hwSerial string) error {
 	}
 	// Print even on a credential error: the robot exists and its claim code
 	// is shown only once.
-	fmt.Printf("ROBOT_ID=%s\nCLAIM_CODE=%s\nMQTT_USERNAME=%s\nMQTT_PASSWORD=%s\n",
-		p.RobotID, p.ClaimCode, p.RobotID, mqttPassword)
+	// CLAIM_QR is the exact QR payload the app parses (single-quoted so the
+	// file stays sourceable).
+	qr, err := json.Marshal(map[string]string{"robot_id": p.RobotID, "claim_code": p.ClaimCode})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("ROBOT_ID=%s\nCLAIM_CODE=%s\nCLAIM_QR='%s'\nMQTT_USERNAME=%s\nMQTT_PASSWORD=%s\n",
+		p.RobotID, p.ClaimCode, qr, p.RobotID, mqttPassword)
 	if credErr != nil {
 		return fmt.Errorf("MQTT credentials not active (fix, then restart mosquitto): %w", credErr)
 	}

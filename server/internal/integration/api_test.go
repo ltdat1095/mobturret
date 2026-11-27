@@ -22,7 +22,9 @@ func TestAuth(t *testing.T) {
 
 	email := "Alice." + strings.Repeat("x", 4) + "@Example.com"
 	cred := map[string]string{"email": email, "password": "s3cret-pass"}
-	var created struct{ UserID string `json:"user_id"` }
+	var created struct {
+		UserID string `json:"user_id"`
+	}
 	_ = json.Unmarshal(e.expect(201, "POST", "/auth/signup", "/auth/signup", "", cred), &created)
 
 	// Duplicate (case-insensitive) -> 409 EMAIL_TAKEN.
@@ -382,7 +384,9 @@ func getTurret(t *testing.T, e *env, token, id string) map[string]any {
 
 func getMe(t *testing.T, e *env, token string) string {
 	t.Helper()
-	var me struct{ UserID string `json:"user_id"` }
+	var me struct {
+		UserID string `json:"user_id"`
+	}
 	_ = json.Unmarshal(e.expect(200, "GET", "/auth/me", "/auth/me", token, nil), &me)
 	if me.UserID == "" {
 		t.Fatal("no user id for token")
