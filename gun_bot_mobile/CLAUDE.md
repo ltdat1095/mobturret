@@ -112,7 +112,6 @@ Environment gotchas (Windows host):
 
 - `flutter build windows` / `run -d windows` needs **Windows Developer
   Mode** (plugin symlinks): `start ms-settings:developers`.
-- Android builds need `flutter doctor --android-licenses` once.
 - **Web** needs the server's CORS to allow the `Authorization` and
   `Content-Type` headers and `PATCH` (gin-contrib/cors' default
   `AllowHeaders` does not include `Authorization`).
