@@ -123,6 +123,10 @@ Do not redefine the wire format in a subproject. Change the canonical
   controller lease, referee-camera hit detection). Phase 6, but it
   constrains Phase 1–3 design choices.
 - `IPC.md` — A55 ↔ M33 RPMsg wire contract.
+- `contracts/` — robot MQTT payload schemas + REST OpenAPI; the
+  shared contract that server, `robot_sim` and app are tested
+  against. Validate with `contracts/tools/validate.py` (see its
+  README).
 - `gun_bot/CLAUDE.md`, `gun_bot/IPC.md` — M33 firmware deep-dive.
 - `gun_bot/HOW_TO_DEBUG.md` — **the operational playbook for
   deploying and testing M33 firmware on real hardware** (build →

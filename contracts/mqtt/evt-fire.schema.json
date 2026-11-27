@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/mqtt/evt-fire.schema.json",
+  "title": "turret/{robot_id}/evt/fire",
+  "description": "One event per fire request that reached the robot, fired or refused. QoS 1, not retained. Used for usage logs, debugging rule enforcement, and Arena hit attribution.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "shot_seq", "ts_ms", "result", "controller", "yaw_cdeg", "pitch_cdeg"],
+  "properties": {
+    "v": { "$ref": "common.schema.json#/$defs/schema_v" },
+    "shot_seq": {
+      "description": "Per-boot counter of fire requests (fired and refused).",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "ts_ms": { "$ref": "common.schema.json#/$defs/ts_ms" },
+    "result": { "enum": ["FIRED", "REFUSED"] },
+    "refuse_reason": {
+      "description": "Present iff result = REFUSED.",
+      "enum": ["NOT_ARMED", "MODE", "COOLDOWN", "NO_AMMO", "NO_LEASE", "ESTOP", "MATCH_PHASE"]
+    },
+    "controller": { "$ref": "common.schema.json#/$defs/controller" },
+    "yaw_cdeg": { "$ref": "common.schema.json#/$defs/cdeg" },
+    "pitch_cdeg": { "$ref": "common.schema.json#/$defs/cdeg" },
+    "duration_ms": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "ammo_left": { "type": ["integer", "null"], "minimum": 0 }
+  },
+  "if": { "properties": { "result": { "const": "REFUSED" } } },
+  "then": { "required": ["refuse_reason"] },
+  "else": { "not": { "required": ["refuse_reason"] } }
+}

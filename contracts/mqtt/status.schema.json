@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/mqtt/status.schema.json",
+  "title": "turret/{robot_id}/status",
+  "description": "Connectivity. QoS 1, retained. The robot publishes ONLINE right after connecting; the same topic carries the OFFLINE Last Will, which the broker publishes if the robot disconnects uncleanly. On a clean shutdown the robot publishes OFFLINE itself.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "state"],
+  "properties": {
+    "v": { "$ref": "common.schema.json#/$defs/schema_v" },
+    "state": { "enum": ["ONLINE", "OFFLINE"] },
+    "ts_ms": {
+      "description": "Time of the transition. For the LWT this is the connect time (the payload is fixed at CONNECT), so consumers should prefer broker receive time for OFFLINE.",
+      "$ref": "common.schema.json#/$defs/ts_ms"
+    }
+  }
+}

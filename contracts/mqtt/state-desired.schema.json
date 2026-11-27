@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/mqtt/state-desired.schema.json",
+  "title": "turret/{robot_id}/state/desired",
+  "description": "Full desired state (not a patch), written by the authority. QoS 1, retained. The robot applies it only if `version` is newer than the last applied version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "version", "issued_at_ms", "mode", "armed"],
+  "properties": {
+    "v": { "$ref": "common.schema.json#/$defs/schema_v" },
+    "version": {
+      "description": "Monotonically increasing per robot, assigned by the authority.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "issued_at_ms": { "$ref": "common.schema.json#/$defs/ts_ms" },
+    "mode": { "$ref": "common.schema.json#/$defs/mode" },
+    "armed": {
+      "description": "Fire is refused unless true (and mode/lease allow it).",
+      "type": "boolean"
+    },
+    "lease": {
+      "description": "ES256-signed controller lease (compact JWS). Phase 3+; null until then.",
+      "type": ["string", "null"]
+    },
+    "rules": { "$ref": "common.schema.json#/$defs/rules" },
+    "config": { "$ref": "common.schema.json#/$defs/config" }
+  }
+}

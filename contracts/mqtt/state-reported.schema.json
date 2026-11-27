@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/mqtt/state-reported.schema.json",
+  "title": "turret/{robot_id}/state/reported",
+  "description": "What the robot actually is. QoS 1, retained. Published on change and at 1 Hz.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "ts_ms", "version_applied", "mode", "armed", "controller", "errors", "firmware_version"],
+  "properties": {
+    "v": { "$ref": "common.schema.json#/$defs/schema_v" },
+    "ts_ms": { "$ref": "common.schema.json#/$defs/ts_ms" },
+    "version_applied": {
+      "description": "Last desired `version` applied. 0 = none yet. A rejected desired leaves this unchanged and adds a DESIRED_REJECTED error.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "mode": { "$ref": "common.schema.json#/$defs/mode" },
+    "armed": { "type": "boolean" },
+    "controller": { "$ref": "common.schema.json#/$defs/controller" },
+    "ammo_left": { "type": ["integer", "null"], "minimum": 0 },
+    "cooldown_remaining_ms": { "type": "integer", "minimum": 0 },
+    "errors": {
+      "description": "Currently active conditions. Empty when healthy.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code"],
+        "properties": {
+          "code": { "$ref": "common.schema.json#/$defs/error_code" },
+          "detail": { "type": "string", "maxLength": 256 }
+        }
+      }
+    },
+    "firmware_version": {
+      "description": "Free-form build identifier of the robot software.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    }
+  }
+}

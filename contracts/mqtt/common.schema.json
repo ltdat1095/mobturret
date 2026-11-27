@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/mqtt/common.schema.json",
+  "title": "MobTurret shared definitions",
+  "$defs": {
+    "schema_v": {
+      "description": "Payload schema version. Bump only for breaking changes (see contracts/README.md).",
+      "const": 1
+    },
+    "robot_id": {
+      "description": "Provisioned robot UUID (not a MAC address).",
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "ts_ms": {
+      "description": "Unix time in milliseconds (robot clock; edge-synced in Arena mode).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "mode": {
+      "description": "Operating mode. Maps 1:1 to IPC.md MODE_MANUAL / MODE_AUTO / MODE_SAFE.",
+      "enum": ["MANUAL", "AUTO", "SAFE"]
+    },
+    "cdeg": {
+      "description": "Angle in centi-degrees (i16, repo convention).",
+      "type": "integer",
+      "minimum": -32768,
+      "maximum": 32767
+    },
+    "controller": {
+      "description": "Current lease holder: none, the robot's own AI, a cloud user, or an arena guest.",
+      "type": "string",
+      "pattern": "^(none|ai|user:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|guest:[A-Za-z0-9_-]{1,64})$"
+    },
+    "error_code": {
+      "description": "Robot-side condition codes, shared by state/reported.errors and evt/alert.kind.",
+      "enum": [
+        "BATTERY_LOW",
+        "OVERTEMP",
+        "SERVO_FAULT",
+        "STALL",
+        "LINK_DOWN",
+        "DESIRED_REJECTED"
+      ]
+    },
+    "config": {
+      "description": "Owner-settable configuration.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "video_capture_enabled": { "type": "boolean" },
+        "telemetry_hz": { "type": "number", "minimum": 0.2, "maximum": 10 }
+      }
+    },
+    "rules": {
+      "description": "Constraints written by the authority (edge in Arena; cloud defaults in standalone). Enforced on the robot.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fire_cooldown_ms": {
+          "description": "Never below the 250 ms M33 hardware cooldown.",
+          "type": "integer",
+          "minimum": 250,
+          "maximum": 60000
+        },
+        "ammo_left": {
+          "description": "null = unlimited.",
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "match_phase": {
+          "description": "Arena only; null in standalone.",
+          "enum": [null, "LOBBY", "READY_CHECK", "COUNTDOWN", "LIVE", "PAUSED", "ENDED"]
+        },
+        "hp": { "type": ["integer", "null"], "minimum": 0 },
+        "no_fire_on_human": { "type": "boolean" }
+      }
+    }
+  }
+}

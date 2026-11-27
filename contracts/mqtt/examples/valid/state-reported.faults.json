@@ -1,0 +1,1 @@
+{"v":1,"ts_ms":1795737600150,"version_applied":7,"mode":"SAFE","armed":false,"controller":"user:3f2b8c1e-9a4d-4c6b-8e2f-1a2b3c4d5e6f","errors":[{"code":"BATTERY_LOW","detail":"10500 mV"},{"code":"DESIRED_REJECTED","detail":"version 8: mode AUTO not allowed while BATTERY_LOW"}],"firmware_version":"robot_sim-0.1.0"}

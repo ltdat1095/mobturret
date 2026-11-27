@@ -1,0 +1,333 @@
+openapi: 3.1.0
+info:
+  title: MobTurret API
+  version: 0.1.0
+  description: |
+    App-facing REST API for Phase 1 milestones M2 (auth) and M3 (robot
+    claim + state). Served by the Go server on the laptop in Phase 1,
+    by API Gateway + Lambda from Phase 2.
+
+    Robot state shapes are **not** redefined here: `desired`,
+    `reported` and `last_telemetry` reference the MQTT schemas in
+    `../mqtt/`, so the API and the robot contract cannot drift.
+
+    Errors always use the `Error` envelope. Unknown robots and robots
+    owned by someone else both return 404 (no ownership leak).
+servers:
+  - url: http://localhost:8080
+    description: Phase 1 local server
+security:
+  - bearerAuth: []
+
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: { const: ok }
+
+  /.well-known/jwks.json:
+    get:
+      summary: Public keys for verifying user JWTs (ES256)
+      description: Edges and robots cache this to verify tokens offline (design.md §3.6).
+      security: []
+      responses:
+        "200":
+          description: JWK Set
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Jwks" }
+
+  /auth/signup:
+    post:
+      summary: Create a user
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [user_id]
+                properties:
+                  user_id: { type: string, format: uuid }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409":
+          description: Email already registered (code EMAIL_TAKEN)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /auth/login:
+    post:
+      summary: Exchange email + password for an ES256 JWT (24 h)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+      responses:
+        "200":
+          description: Token issued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Token" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /auth/me:
+    get:
+      summary: Current user
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /turrets/claim:
+    post:
+      summary: Bind a provisioned robot to the calling user
+      description: |
+        Requires the claim code printed (QR) on the robot. An unknown
+        `robot_id` and a wrong code both return 403 INVALID_CLAIM, so
+        robot ids cannot be enumerated. Re-claiming a robot you already
+        own is idempotent (200).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [robot_id, claim_code]
+              properties:
+                robot_id: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
+                claim_code: { type: string, minLength: 8, maxLength: 64 }
+      responses:
+        "200":
+          description: Claimed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Turret" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Unknown robot or wrong claim code (code INVALID_CLAIM)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Valid code but the robot is owned by another user (code ALREADY_CLAIMED)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /turrets:
+    get:
+      summary: Robots owned by the calling user
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/TurretSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /turrets/{robot_id}:
+    parameters:
+      - $ref: "#/components/parameters/RobotId"
+    get:
+      summary: Full view of one owned robot
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Turret" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /turrets/{robot_id}/desired:
+    parameters:
+      - $ref: "#/components/parameters/RobotId"
+    patch:
+      summary: Change owner-settable desired state
+      description: |
+        Merges the given fields into the current desired state, bumps
+        `version`, persists it, and publishes the full document
+        (retained) on `turret/{robot_id}/state/desired`. `rules` and
+        `lease` are authority-managed and cannot be set here.
+        Returns 202: the change is applied when `reported.version_applied`
+        reaches the returned `version`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                mode: { $ref: "../mqtt/common.schema.json#/$defs/mode" }
+                armed: { type: boolean }
+                config: { $ref: "../mqtt/common.schema.json#/$defs/config" }
+      responses:
+        "202":
+          description: Accepted and published
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [version]
+                properties:
+                  version: { type: integer, minimum: 1 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT (ES256)
+
+  parameters:
+    RobotId:
+      name: robot_id
+      in: path
+      required: true
+      schema: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
+
+  responses:
+    BadRequest:
+      description: Validation failed (code VALIDATION_FAILED)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing, invalid or expired token / wrong credentials (code UNAUTHORIZED)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Unknown robot or not owned by the caller (code NOT_FOUND)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Credentials:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 8, maxLength: 128 }
+
+    Token:
+      type: object
+      additionalProperties: false
+      required: [token, token_type, expires_in]
+      properties:
+        token: { type: string, description: "Compact JWS, alg ES256, kid matches JWKS" }
+        token_type: { const: Bearer }
+        expires_in: { type: integer, description: "Seconds", minimum: 1 }
+
+    User:
+      type: object
+      additionalProperties: false
+      required: [user_id, email, created_at_ms]
+      properties:
+        user_id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        created_at_ms: { $ref: "../mqtt/common.schema.json#/$defs/ts_ms" }
+
+    TurretSummary:
+      type: object
+      additionalProperties: false
+      required: [robot_id, status]
+      properties:
+        robot_id: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
+        status: { enum: [ONLINE, OFFLINE] }
+        last_seen_ms: { $ref: "../mqtt/common.schema.json#/$defs/ts_ms" }
+        mode:
+          description: reported.mode, if any report has been received
+          $ref: "../mqtt/common.schema.json#/$defs/mode"
+        batt_mv: { type: integer, minimum: 0, maximum: 65535 }
+
+    Turret:
+      type: object
+      additionalProperties: false
+      required: [robot_id, status, desired]
+      properties:
+        robot_id: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
+        status: { enum: [ONLINE, OFFLINE] }
+        last_seen_ms: { $ref: "../mqtt/common.schema.json#/$defs/ts_ms" }
+        firmware_version: { type: string }
+        desired: { $ref: "../mqtt/state-desired.schema.json" }
+        reported:
+          description: Absent until the robot has reported once
+          $ref: "../mqtt/state-reported.schema.json"
+        last_telemetry: { $ref: "../mqtt/telemetry.schema.json" }
+
+    Jwks:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            required: [kty, crv, x, y, kid, alg, use]
+            properties:
+              kty: { const: EC }
+              crv: { const: P-256 }
+              x: { type: string }
+              y: { type: string }
+              kid: { type: string }
+              alg: { const: ES256 }
+              use: { const: sig }
+
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, request_id]
+          properties:
+            code:
+              enum: [VALIDATION_FAILED, UNAUTHORIZED, NOT_FOUND, EMAIL_TAKEN, INVALID_CLAIM, ALREADY_CLAIMED, INTERNAL]
+            message: { type: string }
+            request_id: { type: string, format: uuid }

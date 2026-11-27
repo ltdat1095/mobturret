@@ -1,0 +1,1 @@
+{"v":1,"version":7,"issued_at_ms":1795737600000,"mode":"MANUAL","armed":false,"lease":null,"rules":{"fire_cooldown_ms":250,"ammo_left":null,"match_phase":null,"no_fire_on_human":false},"config":{"video_capture_enabled":true,"telemetry_hz":2}}
