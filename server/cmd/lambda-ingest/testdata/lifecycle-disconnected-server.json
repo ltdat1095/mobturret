@@ -1,0 +1,10 @@
+{
+  "clientId": "mobturret-server",
+  "timestamp": 1795737600800,
+  "eventType": "disconnected",
+  "clientInitiatedDisconnect": true,
+  "sessionIdentifier": "00000000-0000-0000-0000-000000000000",
+  "principalIdentifier": "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
+  "disconnectReason": "CLIENT_INITIATED_DISCONNECT",
+  "versionNumber": 5
+}
