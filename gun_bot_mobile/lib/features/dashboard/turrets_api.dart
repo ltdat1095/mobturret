@@ -41,6 +41,15 @@ class TurretsApi {
     );
     return res.data!['version'] as int;
   });
+
+  /// `PATCH /turrets/{id}/desired {armed}` → new desired `version`.
+  Future<int> setArmed(String robotId, bool armed) => apiCall(() async {
+    final res = await _dio.patch<Map<String, dynamic>>(
+      '/turrets/$robotId/desired',
+      data: {'armed': armed},
+    );
+    return res.data!['version'] as int;
+  });
 }
 
 final turretsApiProvider = Provider<TurretsApi>(

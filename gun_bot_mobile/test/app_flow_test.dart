@@ -53,6 +53,11 @@ void main() {
     expect(find.text('Applied: SAFE'), findsOneWidget);
     expect(find.text('12.34 V'), findsOneWidget);
     expect(find.text('38 °C'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('-12.50°'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('-12.50°'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('pos 2048 · load 12 · 36 °C'),
@@ -60,7 +65,8 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('pos 1980'), findsOneWidget);
-    // Phase 1 has no fire / target UI (design.md §3.1).
+    // Fire / target never appear on the state screen: they live only on
+    // the real-time Control screen (design.md §3.1).
     expect(
       find.textContaining(RegExp('fire|target', caseSensitive: false)),
       findsNothing,

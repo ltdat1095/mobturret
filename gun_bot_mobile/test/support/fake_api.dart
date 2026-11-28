@@ -114,7 +114,8 @@ class FakeApi implements HttpClientAdapter {
         },
       );
     }
-    final m = RegExp(r'^/turrets/([0-9a-f-]+)(/desired)?$').firstMatch(path);
+    final m = RegExp(r'^/turrets/([0-9a-f-]+)(/desired|/rtc-session|/lease)?$')
+        .firstMatch(path);
     final r = m == null ? null : robots[m.group(1)];
     if (r == null || r.ownerId != userId) {
       return _err(404, 'NOT_FOUND', 'not found');
@@ -123,7 +124,45 @@ class FakeApi implements HttpClientAdapter {
       onGetTurret?.call(r);
       return (200, r.toTurret());
     }
-    if (method == 'PATCH' && m!.group(2) != null) {
+    final sub = m!.group(2);
+    if (method == 'POST' && sub == '/rtc-session') {
+      if (r.status != 'ONLINE') {
+        return _err(409, 'ROBOT_OFFLINE', 'robot offline');
+      }
+      if (r.leaseHolder != null && r.leaseHolder != userId) {
+        return _err(409, 'LEASE_HELD', 'lease held');
+      }
+      r.leaseHolder = userId;
+      r.sessionId = _uuid();
+      return (
+        200,
+        {
+          'robot_id': r.robotId,
+          'session_id': r.sessionId,
+          ...r.nextLease(),
+          'signaling': {
+            'type': 'relay',
+            'url': '/turrets/${r.robotId}/rtc-signal',
+          },
+          'ice_servers': [
+            {
+              'urls': ['stun:stun.example:3478'],
+            },
+          ],
+        },
+      );
+    }
+    if (method == 'POST' && sub == '/lease') {
+      if (r.leaseHolder != userId || body['session_id'] != r.sessionId) {
+        return _err(409, 'LEASE_HELD', 'lease revoked');
+      }
+      return (200, r.nextLease());
+    }
+    if (method == 'DELETE' && sub == '/lease') {
+      if (r.leaseHolder == userId) r.leaseHolder = null;
+      return (204, '');
+    }
+    if (method == 'PATCH' && sub == '/desired') {
       if (body['mode'] != null) r.desired['mode'] = body['mode'];
       if (body['armed'] != null) r.desired['armed'] = body['armed'];
       r.desired['version'] = (r.desired['version'] as int) + 1;
@@ -167,6 +206,19 @@ class FakeRobot {
   };
   Map<String, dynamic>? reported;
   Map<String, dynamic>? telemetry;
+
+  /// user_id holding the controller lease, if any.
+  String? leaseHolder;
+  String? sessionId;
+  int leaseSeq = 0;
+
+  Map<String, dynamic> nextLease() {
+    leaseSeq++;
+    return {
+      'lease': 'lease-$robotId-$leaseSeq',
+      'lease_exp_ms': 1795737600000 + leaseSeq * 5000,
+    };
+  }
 
   /// Robot applies the current desired document and reports it.
   void applyDesired() {

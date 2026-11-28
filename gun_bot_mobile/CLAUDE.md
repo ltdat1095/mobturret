@@ -2,7 +2,11 @@
 
 **Status: Phase 1 M6 (auth) + M7 (robot state) implemented**, tested
 against an in-process fake of `../contracts/http/openapi.yaml`. Not yet
-run against the real Go server.
+run against the real Go server. **Phase 3 Control screen (WebRTC video,
+joystick, fire, lease) implemented against `../contracts/rtc/`** and
+tested with a fake link. The same contract runs end to end between the
+server, `robot_sim` and an aiortc client (`robot_sim/e2e/rtc/run.sh`);
+the Flutter app itself has not yet been run against a live robot_sim.
 
 The Flutter app is the user-facing command center for the turret:
 authentication, robot dashboard, and (later) manual control, media
@@ -15,8 +19,10 @@ gallery and push alerts.
 - **Dashboard** (M7, done) — robots owned by the user, status + latest
   telemetry over REST (**the app has no MQTT client**); claim a robot by
   scanning its QR claim code or typing it.
-- **Control Center (Manual mode)** — WebRTC video, joystick, fire —
-  **Phase 3**. Phase 1 has deliberately no fire / target UI or call.
+- **Control Center (Manual mode)** (Phase 3, draft contract) — WebRTC
+  video, aim joystick, fire button, lease / armed / ammo HUD. Opened from
+  the robot detail screen ("Control (live video)", online robots only).
+  Fire exists only here, on the `fire` data channel.
 - **Play (Arena)** — Phase 6. **Media Gallery**, **push alerts** — Phase 2.
 
 ## Layout
@@ -39,7 +45,10 @@ gun_bot_mobile/
 │   │   ├── auth/                 # AuthNotifier, AuthApi, login / signup / settings (logout) screens
 │   │   ├── dashboard/            # models, TurretsApi + providers, dashboard, robot detail,
 │   │   │                         # mode pending logic, claim (QR + manual)
-│   │   ├── control/              # Phase 3 (empty)
+│   │   ├── control/              # Phase 3: rtc_models (contracts/rtc), rtc_api (rtc-session,
+│   │   │                         # lease), signaling (SignalingClient: ws + KVS adapter),
+│   │   │                         # robot_link (RobotLink / flutter_webrtc), control_controller
+│   │   │                         # (lease renew, 20 Hz aim, fire), joystick, control_screen
 │   │   └── gallery/              # Phase 2 (empty)
 │   └── shared/widgets.dart       # PeriodicRefresh (polling), StatusDot, MessageView, formatters
 └── test/
@@ -48,7 +57,12 @@ gun_bot_mobile/
     ├── auth_test.dart            # signup → login → stored → restart → 401 logout
     ├── claim_test.dart           # INVALID_CLAIM / ALREADY_CLAIMED / error mapping / QR parse
     ├── mode_toggle_test.dart     # pending → applied driven by polling
-    └── app_flow_test.dart        # full UI flow against the fake API
+    ├── app_flow_test.dart        # full UI flow against the fake API
+    ├── support/fake_link.dart    # in-memory RobotLink playing the robot
+    ├── rtc_contract_test.dart    # contracts/rtc fixtures ⇄ models / encoders
+    ├── signaling_test.dart       # ws + KVS adapter over a fake WebSocketChannel
+    ├── control_controller_test.dart # lease first, 20 Hz aim, renew, LEASE_HELD, fire, dispose
+    └── control_screen_test.dart  # detail → Control → HUD / arm / joystick / fire / reconnect
 ```
 
 ## Behaviour notes
@@ -70,6 +84,27 @@ gun_bot_mobile/
 - **Claim QR payload:** JSON `{"robot_id": "<uuid>", "claim_code": "<8–64 chars>"}`
   (not yet pinned in `contracts/`). QR scanning uses `mobile_scanner`
   (Android, iOS, web); on Windows only manual entry is offered.
+- **Control session** (`contracts/rtc/README.md` has the full flow):
+  `POST /turrets/{id}/rtc-session` → `RobotLink.open()` sends `hello`;
+  the robot creates the `control` / `fire` data channels and offers,
+  the app answers (adopts channels by label in `onDataChannel`) →
+  `lease` as the first `fire` message → `aim` at 20 Hz
+  for the whole session (zero vector when idle = dead-man heartbeat)
+  → `POST /lease` every 2 s, forwarded on `fire`. 409 `LEASE_HELD` on
+  renew ends the session. Leaving the screen sends a neutral aim,
+  closes the link and `DELETE`s the lease. One `fire` in flight at a
+  time (2 s timeout). Mode / armed are changed via `PATCH desired`
+  from the HUD, never over the data channel.
+- **Signaling** is chosen only by `signaling.type`: `relay` = POST /
+  poll `rtc-signal` on the API with the user JWT (200 ms while
+  negotiating, 2 s once connected; 409 ends it) — what the local server
+  returns today; `ws` = canonical `signal.schema.json` per text frame;
+  `kvs` = KVS viewer adapter (`SDP_OFFER` / `ICE_CANDIDATE`, base64
+  payloads; offer direction still open, see `contracts/rtc/README.md`).
+  KVS shapes stay in `signaling.dart`.
+- **Joystick** is our own widget (`joystick.dart`, no package): unit
+  circle, dead zone 0.08, springs back; a 1.6 power curve is applied
+  before sending.
 - **Auth:** signup calls `/auth/signup` then `/auth/login`. A 401 on a
   request that carried a token clears it and returns to login with
   "session expired"; a 401 on `/auth/login` is "wrong email or password".
@@ -82,13 +117,17 @@ gun_bot_mobile/
 | `dio` | REST client |
 | `flutter_secure_storage` | JWT storage |
 | `mobile_scanner` | QR claim code scan |
+| `flutter_webrtc` | Phase 3 video + data channels |
+| `web_socket_channel` | signaling (`ws` and KVS) |
+| `clock` | testable timestamps in data-channel messages |
 
-Later phases: `flutter_webrtc`, `web_socket_channel` (Phase 3/6),
-`firebase_messaging` (Phase 2). No MQTT client, no AWS SDK in the app.
+Later phases: `firebase_messaging` (Phase 2). No MQTT client, no AWS
+SDK in the app (KVS is reached through a pre-signed URL from the API).
 
 ## Build & run
 
-Flutter 3.50.1 stable (Dart 3.14).
+Flutter 3.50.1 stable (Dart 3.14). On the Linux dev box the SDK is a
+git checkout at `~/flutter` (`export PATH=$HOME/flutter/bin:$PATH`).
 
 ```bash
 flutter pub get
@@ -121,7 +160,12 @@ Environment gotchas (Windows host):
 
 ## Open questions still to settle
 
-- Joystick library: roll-our-own vs `flutter_joystick` — **Phase 3**.
+- Joystick library — settled: own widget (`joystick.dart`).
+- `contracts/rtc/` is a draft: see its "Open points" (lease claims /
+  issuer key, local `ws` signaling endpoint, second-session semantics).
+- Not handled yet: app backgrounding during a session (the robot's
+  dead-man stops motion; the lease expires on its own), forcing
+  landscape, iOS/Android build of `flutter_webrtc` not yet tried.
 - Claim QR payload format should be pinned in `../contracts/`.
 
 ## Related docs

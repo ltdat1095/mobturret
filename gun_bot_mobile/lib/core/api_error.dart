@@ -51,6 +51,10 @@ class ApiException implements Exception {
         return 'Robot ID or claim code is wrong.';
       case 'ALREADY_CLAIMED':
         return 'This robot is already owned by another account.';
+      case 'ROBOT_OFFLINE':
+        return 'The robot is offline.';
+      case 'LEASE_HELD':
+        return 'Someone else is controlling this robot.';
       case 'INTERNAL':
         return 'Server error. Please try again.';
     }

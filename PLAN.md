@@ -480,7 +480,11 @@ first real deploy.
   /turrets/{id}/rtc-session` returns lease + pre-signed viewer URL
   + ICE servers (`design.md` §3.4.1). Keep it behind a
   `SignalingClient` interface on robot and app
-- Flutter app: `flutter_webrtc` video + virtual dual-axis joystick
+- Flutter app: `flutter_webrtc` video + virtual dual-axis joystick —
+  **app side implemented 2026-11-27 against the draft
+  `contracts/rtc/`** (Control screen, lease renew, `ws` + KVS signaling,
+  fake-link tests); waiting for the `robot_sim` peer and the
+  `rtc-session` / `lease` server endpoints
 - Targets sub-50 ms control latency on the LAN
 
 ## Phase 4 — Computer vision (planned)
