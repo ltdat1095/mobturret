@@ -5,6 +5,7 @@ import '../../core/api_error.dart';
 import '../../core/config.dart';
 import '../../shared/widgets.dart';
 import '../auth/settings_screen.dart';
+import '../play/rooms_screen.dart';
 import 'claim_screen.dart';
 import 'models.dart';
 import 'robot_detail_screen.dart';
@@ -33,6 +34,14 @@ class DashboardScreen extends ConsumerWidget {
         appBar: AppBar(
           title: const Text('My robots'),
           actions: [
+            TextButton.icon(
+              key: const Key('open-play'),
+              icon: const Icon(Icons.sports_esports),
+              label: const Text('Play'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const RoomsScreen()),
+              ),
+            ),
             IconButton(
               tooltip: 'Settings',
               icon: const Icon(Icons.settings),
@@ -94,6 +103,7 @@ class _TurretList extends StatelessWidget {
             content: Text('Connection problem — showing last known state.'),
             actions: [SizedBox.shrink()],
           ),
+        const _PlayBanner(),
         for (final t in turrets)
           ListTile(
             key: Key('turret-${t.robotId}'),
@@ -115,6 +125,52 @@ class _TurretList extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// The game's front door: create or join an arena match.
+class _PlayBanner extends StatelessWidget {
+  const _PlayBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      key: const Key('play-banner'),
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      color: scheme.primaryContainer,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => Navigator.of(context)
+            .push(MaterialPageRoute<void>(builder: (_) => const RoomsScreen())),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Icon(Icons.sports_esports, size: 40, color: scheme.primary),
+              const SizedBox(width: 16),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'PLAY ARENA',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1,
+                      ),
+                    ),
+                    Text('Create or join a match: HP, score, a winner.'),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

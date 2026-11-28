@@ -147,10 +147,12 @@ class _Run {
   int fireSeq = 0;
   double yaw = 0;
   double pitch = 0;
+  double throttle = 0;
+  double turn = 0;
 }
 
 /// One real-time session with one robot: takes the lease, opens the
-/// [RobotLink], streams `aim`, renews the lease, sends `fire`. Disposed
+/// [RobotLink], streams `aim` (turret + drive), renews the lease, sends `fire`. Disposed
 /// (and the lease released) when the control screen goes away.
 class ControlController
     extends AutoDisposeFamilyNotifier<ControlState, String> {
@@ -183,6 +185,14 @@ class ControlController
     if (r == null) return;
     r.yaw = yaw.clamp(-1.0, 1.0);
     r.pitch = pitch.clamp(-1.0, 1.0);
+  }
+
+  /// Drive stick, normalised to -1..1 (+throttle forward, +turn right).
+  void setDrive(double throttle, double turn) {
+    final r = _run;
+    if (r == null) return;
+    r.throttle = throttle.clamp(-1.0, 1.0);
+    r.turn = turn.clamp(-1.0, 1.0);
   }
 
   /// Sends one `fire` request; ignored while one is still unanswered.
@@ -296,6 +306,8 @@ class ControlController
         tsMs: clock.now().millisecondsSinceEpoch,
         yaw: neutral ? 0 : r.yaw,
         pitch: neutral ? 0 : r.pitch,
+        throttle: neutral ? 0 : r.throttle,
+        turn: neutral ? 0 : r.turn,
       ),
     );
   }

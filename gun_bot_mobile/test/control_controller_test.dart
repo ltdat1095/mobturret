@@ -66,7 +66,16 @@ void main() {
       async.elapse(const Duration(milliseconds: 500));
       final idle = link.sentOfType('aim').toList();
       expect(idle.length, 10); // 20 Hz
-      expect(idle.every((m) => m['yaw'] == 0 && m['pitch'] == 0), isTrue);
+      expect(
+        idle.every(
+          (m) =>
+              m['yaw'] == 0 &&
+              m['pitch'] == 0 &&
+              m['throttle'] == 0 &&
+              m['turn'] == 0,
+        ),
+        isTrue,
+      );
       expect([for (final m in idle) m['seq']], List.generate(10, (i) => i + 1));
       expect(
         link.sent.where((e) => e.$2['type'] == 'aim').map((e) => e.$1),
@@ -78,6 +87,19 @@ void main() {
       final last = link.sentOfType('aim').last;
       expect(last['yaw'], 0.5);
       expect(last['pitch'], -1.0);
+      expect((last['throttle'], last['turn']), (0, 0));
+
+      // Drive rides on the same 20 Hz message, independent of aim.
+      ctl().setDrive(0.75, -3); // clamped
+      async.elapse(const Duration(milliseconds: 50));
+      final drive = link.sentOfType('aim').last;
+      expect(
+        (drive['yaw'], drive['pitch'], drive['throttle'], drive['turn']),
+        (0.5, -1.0, 0.75, -1.0),
+      );
+      ctl().setDrive(0, 0);
+      async.elapse(const Duration(milliseconds: 50));
+      expect(link.sentOfType('aim').last['throttle'], 0);
       c.dispose();
     });
   });
@@ -108,7 +130,10 @@ void main() {
       expect(link.closed, isTrue);
       // Final neutral aim before closing.
       final aim = link.sentOfType('aim').last;
-      expect((aim['yaw'], aim['pitch']), (0, 0));
+      expect(
+        (aim['yaw'], aim['pitch'], aim['throttle'], aim['turn']),
+        (0, 0, 0, 0),
+      );
       c.dispose();
     });
   });

@@ -3,7 +3,12 @@ import 'package:dio/dio.dart';
 /// A failed API call, normalised from the OpenAPI `Error` envelope
 /// (`{"error": {"code", "message", "request_id"}}`) or a transport failure.
 class ApiException implements Exception {
-  const ApiException({this.code, this.status, this.serverMessage});
+  const ApiException({
+    this.code,
+    this.status,
+    this.serverMessage,
+    this.resource,
+  });
 
   /// Error envelope code (`EMAIL_TAKEN`, `INVALID_CLAIM`, ...); null for
   /// network failures or non-envelope responses.
@@ -13,9 +18,12 @@ class ApiException implements Exception {
   final int? status;
   final String? serverMessage;
 
-  factory ApiException.fromDio(DioException e) {
+  /// What a `NOT_FOUND` refers to ("Room"); null = a robot.
+  final String? resource;
+
+  factory ApiException.fromDio(DioException e, {String? resource}) {
     final response = e.response;
-    if (response == null) return const ApiException();
+    if (response == null) return ApiException(resource: resource);
     String? code;
     String? message;
     final data = response.data;
@@ -28,6 +36,7 @@ class ApiException implements Exception {
       code: code,
       status: response.statusCode,
       serverMessage: message,
+      resource: resource,
     );
   }
 
@@ -44,7 +53,7 @@ class ApiException implements Exception {
       case 'UNAUTHORIZED':
         return 'Wrong email or password.';
       case 'NOT_FOUND':
-        return 'Robot not found.';
+        return '${resource ?? 'Robot'} not found.';
       case 'EMAIL_TAKEN':
         return 'An account with this email already exists.';
       case 'INVALID_CLAIM':
@@ -55,6 +64,16 @@ class ApiException implements Exception {
         return 'The robot is offline.';
       case 'LEASE_HELD':
         return 'Someone else is controlling this robot.';
+      case 'ROOM_FULL':
+        return 'This room is full.';
+      case 'ROOM_NOT_JOINABLE':
+        return 'The match has already started.';
+      case 'ROBOT_BUSY':
+        return 'This robot is already in a room.';
+      case 'NOT_HOST':
+        return 'Only the host can start the match.';
+      case 'NOT_ENOUGH_PLAYERS':
+        return 'At least 2 players are needed to start.';
       case 'INTERNAL':
         return 'Server error. Please try again.';
     }
@@ -70,12 +89,13 @@ class ApiException implements Exception {
   String toString() => 'ApiException($status, $code, $serverMessage)';
 }
 
-/// Runs [call] and converts dio failures into [ApiException].
-Future<T> apiCall<T>(Future<T> Function() call) async {
+/// Runs [call] and converts dio failures into [ApiException]. [notFound]
+/// names what a 404 refers to (default: the robot).
+Future<T> apiCall<T>(Future<T> Function() call, {String? notFound}) async {
   try {
     return await call();
   } on DioException catch (e) {
-    throw ApiException.fromDio(e);
+    throw ApiException.fromDio(e, resource: notFound);
   }
 }
 

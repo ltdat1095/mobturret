@@ -74,6 +74,9 @@ class FakeLink implements RobotLink {
     int leaseExpMs = 1795737605000,
     int? ammoLeft = 10,
     int cooldownMs = 0,
+    int? hp,
+    String? matchPhase,
+    Map<String, dynamic>? pose,
   }) => robotSays(RtcChannel.control, {
     'v': 1,
     'type': 'status',
@@ -86,6 +89,9 @@ class FakeLink implements RobotLink {
     'pitch_cdeg': -300,
     'ammo_left': ammoLeft,
     'cooldown_remaining_ms': cooldownMs,
+    'hp': ?hp,
+    'match_phase': ?matchPhase,
+    'pose': ?pose,
   });
 
   Iterable<Map<String, dynamic>> sentOfType(String type) =>

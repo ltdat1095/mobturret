@@ -4,7 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 /// Dual-axis virtual joystick. Reports the knob position normalised to the
 /// unit circle: x -1 (left) … +1 (right), y -1 (down) … +1 (up). Springs
-/// back to (0, 0) on release. Small offsets inside [deadZone] report 0.
+/// back to (0, 0) on release (used twice on the control screen: drive and
+/// aim). Small offsets inside [deadZone] report 0.
 class Joystick extends StatefulWidget {
   const Joystick({
     super.key,
@@ -12,12 +13,22 @@ class Joystick extends StatefulWidget {
     this.size = 180,
     this.deadZone = 0.08,
     this.enabled = true,
+    this.semanticLabel = 'Joystick',
+    this.caption,
+    this.color,
   });
 
   final void Function(double x, double y) onChanged;
   final double size;
   final double deadZone;
   final bool enabled;
+  final String semanticLabel;
+
+  /// Small label inside the ring ("DRIVE", "AIM").
+  final String? caption;
+
+  /// Knob colour; default the theme's primary.
+  final Color? color;
 
   @override
   State<Joystick> createState() => _JoystickState();
@@ -54,7 +65,7 @@ class _JoystickState extends State<Joystick> {
     final knobSize = widget.size * 0.38;
     final travel = _radius - knobSize / 2;
     return Semantics(
-      label: 'Aim joystick',
+      label: widget.semanticLabel,
       child: GestureDetector(
         onPanStart: (d) => _update(d.localPosition),
         onPanUpdate: (d) => _update(d.localPosition),
@@ -70,18 +81,35 @@ class _JoystickState extends State<Joystick> {
               color: Colors.black.withValues(alpha: 0.35),
               border: Border.all(color: Colors.white54, width: 2),
             ),
-            child: Center(
-              child: Transform.translate(
-                offset: _knob * travel,
-                child: Container(
-                  width: knobSize,
-                  height: knobSize,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: scheme.primary.withValues(alpha: 0.85),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                if (widget.caption != null)
+                  Positioned(
+                    top: widget.size * 0.07,
+                    child: Text(
+                      widget.caption!,
+                      style: const TextStyle(
+                        color: Colors.white60,
+                        fontSize: 11,
+                        letterSpacing: 1.5,
+                      ),
+                    ),
+                  ),
+                Transform.translate(
+                  offset: _knob * travel,
+                  child: Container(
+                    width: knobSize,
+                    height: knobSize,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: (widget.color ?? scheme.primary).withValues(
+                        alpha: 0.85,
+                      ),
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
         ),

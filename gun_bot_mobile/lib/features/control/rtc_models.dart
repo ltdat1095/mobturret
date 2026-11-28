@@ -4,6 +4,7 @@
 // are tolerant (unknown fields ignored, unknown message types skipped).
 
 import '../dashboard/models.dart';
+import '../play/room_models.dart';
 
 const rtcSchemaV = 1;
 
@@ -211,11 +212,16 @@ enum RtcChannel {
   fire,
 }
 
+/// Turret rates (yaw / pitch) and track drive (throttle / turn), all
+/// normalised to -1..1. Drive is always sent (0 when idle), so the robot
+/// stops the tracks on the same dead-man stream as the turret.
 Map<String, dynamic> aimMessage({
   required int seq,
   required int tsMs,
   required double yaw,
   required double pitch,
+  double throttle = 0,
+  double turn = 0,
 }) => {
   'v': rtcSchemaV,
   'type': 'aim',
@@ -223,6 +229,8 @@ Map<String, dynamic> aimMessage({
   'ts_ms': tsMs,
   'yaw': yaw.clamp(-1.0, 1.0),
   'pitch': pitch.clamp(-1.0, 1.0),
+  'throttle': throttle.clamp(-1.0, 1.0),
+  'turn': turn.clamp(-1.0, 1.0),
 };
 
 Map<String, dynamic> leaseMessage(String lease) => {
@@ -277,6 +285,9 @@ class RobotStatus extends RobotMessage {
     required this.pitchCdeg,
     this.ammoLeft,
     this.cooldownRemainingMs,
+    this.pose,
+    this.hp,
+    this.matchPhase,
   });
 
   factory RobotStatus.fromJson(Map<String, dynamic> json) => RobotStatus(
@@ -289,6 +300,11 @@ class RobotStatus extends RobotMessage {
     pitchCdeg: json['pitch_cdeg'] as int,
     ammoLeft: json['ammo_left'] as int?,
     cooldownRemainingMs: json['cooldown_remaining_ms'] as int?,
+    pose: json['pose'] is Map
+        ? Pose.fromJson(Map<String, dynamic>.from(json['pose'] as Map))
+        : null,
+    hp: (json['hp'] as num?)?.toInt(),
+    matchPhase: MatchPhase.tryParse(json['match_phase']),
   );
 
   final int tsMs;
@@ -304,6 +320,31 @@ class RobotStatus extends RobotMessage {
   /// null = unlimited.
   final int? ammoLeft;
   final int? cooldownRemainingMs;
+
+  /// Hull pose in the arena frame, when the robot knows it.
+  final Pose? pose;
+
+  /// Match hp the robot enforces; null outside a match.
+  final int? hp;
+
+  /// Match phase the robot enforces; null outside a match (or unknown).
+  final MatchPhase? matchPhase;
+}
+
+/// contracts/arena/common.schema.json `pose`: x = east, z = north (metres,
+/// origin = arena centre); heading 0 = north, + = clockwise.
+class Pose {
+  const Pose({required this.xM, required this.zM, required this.headingCdeg});
+
+  factory Pose.fromJson(Map<String, dynamic> json) => Pose(
+    xM: (json['x_m'] as num).toDouble(),
+    zM: (json['z_m'] as num).toDouble(),
+    headingCdeg: (json['heading_cdeg'] as num).toInt(),
+  );
+
+  final double xM;
+  final double zM;
+  final int headingCdeg;
 }
 
 class LeaseAck extends RobotMessage {
