@@ -9,7 +9,7 @@ real hardware), even if later features are stubbed.
 | **1** | Local development — server + DynamoDB Local + ROS2 on A55 + Flutter | **In progress** |
 | 2 | AWS wiring — replace local stubs with real AWS services | **In progress** |
 | 3 | Real-time manual mode — WebRTC video + data channels, controller lease, virtual joystick | Planned |
-| 4 | Computer vision — detection on the A55 NPU (Ethos-U65), depth fusion, auto-detect loop | Planned |
+| 4 | Game vision + AI tank — opponent-tank detection (markers), AI driver/gunner (`controller: "ai"`), aim assist | Planned |
 | 5 | Production hardening — security, multi-region, observability, OTA | Planned |
 | 6 | Arena — edge server, 2–4 robot PvP, `LAN`/`ONLINE`/`MIXED` rooms, referee cameras | Planned |
 
@@ -452,11 +452,11 @@ first real deploy.
 
 **Done when:** the e2e checks pass against AWS and the app shows the sim robot.
 
-### P2-M5 — Alerts, clips, push (needs a Firebase project)
+### P2-M5 — Push + match clips (needs a Firebase project)
 
-- [ ] `evt/alert` → IoT rule → `alert_router` → SNS → FCM/APNs; `Users.push_tokens`
-- [ ] `req/presign` → `presign` Lambda → `resp/presign`; robot uploads the clip; `SavedMedia`; `GET /media` with pre-signed GETs
-- [ ] `robot_sim` alert + fake clip; app: FCM token registration, notification, gallery
+- [ ] Push: robot fault alerts (`evt/alert`: battery low, overtemp, stall, servo fault) and game notifications (invited to a room, match starting, match result) → SNS → FCM/APNs; `Users.push_tokens`
+- [ ] Match clips: `req/presign` → `presign` Lambda → `resp/presign`; the robot uploads a short clip of its turret-camera video (e.g. the last seconds before a hit / the end of a match); `SavedMedia`; `GET /media` with pre-signed GETs
+- [ ] `robot_sim` fault alert + fake clip; app: FCM token registration, notifications, match-clip gallery
 - [ ] Contracts for `evt/alert` routing, `req|resp/presign`, `/media`, push-token endpoint
 
 ## Phase 3 — Real-time manual mode (planned)
@@ -487,20 +487,33 @@ first real deploy.
   `rtc-session` / `lease` server endpoints
 - Targets sub-50 ms control latency on the LAN
 
-## Phase 4 — Computer vision (planned)
+## Phase 4 — Game vision + AI tank (planned)
 
-- **Benchmark spike first (can run any time, ideally now):**
-  YOLOv8n INT8 via TFLite + Vela on the **Ethos-U65** NPU at
-  640×640 and 320×320. Result decides the input size / model, and
-  whether any vision must be offloaded
-- RGB-D USB camera ingest; depth fusion gives 3D vectors
-  $(x, y, z)$ relative to muzzle
-- Auto-mode loop: `detection → MSG_SET_TARGET → MSG_FIRE (if
-  lease controller is "ai", armed, and confidence above threshold)`
-- Until the real robot is back, `robot_sim` AUTO mode uses
-  synthetic detections so the AI-lease path can be tested
-- Marker (ArUco/AprilTag) detection of other robots — prerequisite
-  for Phase 6 AI play
+> **Corrected 2026-11-28:** the robot does **not** detect people. The
+> old plan (YOLOv8 human detection → auto-fire → alerts) does not fit
+> the product, a tank PvP game. Robot vision serves the game only: find
+> **opponent tanks**. Arena safety (a person inside the arena → hold
+> fire / e-stop) belongs to the edge referee cameras (`ARENA.md` §8),
+> not to the robots.
+
+- **Opponent-tank detection on the turret camera:** each tank carries
+  ArUco/AprilTag markers (sides + back, ID = robot); detection gives
+  the opponent's id, bearing and distance (marker size → range; RGB-D
+  depth if the camera has it). CPU (OpenCV aruco) on the A55 first;
+  a small learned tank detector on the **Ethos-U65** NPU only if markers
+  are not robust enough (spike: aruco fps at 640×360 on the A55, and
+  optionally a tiny detector via TFLite + Vela)
+- **AI tank** (lease `controller: "ai"`, `ARENA.md` §5): drive (patrol,
+  take cover, keep distance), aim (bearing/range → yaw/pitch incl. dart
+  drop), fire when on target, `armed` and rules allow it. Used as a bot
+  opponent, as fallback when a player disconnects (`on_disconnect: AI`)
+  and for hybrid human ↔ AI switching
+- **Simulation first:** in `robot_sim` the AI uses markers drawn on the
+  tanks in the rendered frame (same detector as on hardware), with the
+  `arena_sim` snapshot as ground truth for tests; app/rooms: "add bot"
+  to a room
+- Optional **aim assist** for human players (lead/drop indicator on the
+  HUD from the detected opponent's range)
 
 ## Phase 5 — Production hardening (planned)
 
@@ -552,7 +565,8 @@ humans in two browser windows: not yet tried.
   disconnect
 - Referee camera system on the edge GPU: robot pose (markers), dart
   tracking, hit attribution (dart colour + `evt/fire` correlation)
-- Arena e-stop, human-in-arena hold-fire, heartbeat chain
+- Arena e-stop, human-in-arena hold-fire (detected by the **referee
+  cameras on the edge**, pushed as `rules.no_fire_on_human`), heartbeat chain
 - **Spikes before committing hardware:** referee camera fps /
   impact detection; edge GPU sizing; arena uplink bandwidth
 

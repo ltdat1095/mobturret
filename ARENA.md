@@ -214,8 +214,10 @@ edge sets `armed=false` on all robots (global hold-fire) until clear.
 
 ## 8. Safety (non-negotiable)
 
-1. **AI never targets humans in Arena mode.** AUTO targets opponent
-   robots (markers); `no_fire_on_human` holds fire if a person is in
+1. **AI never targets humans.** AUTO targets opponent robots
+   (markers) only — robots have no person detection at all; the
+   referee cameras detect people and the edge sets `no_fire_on_human`
+   to hold fire if a person is in
    the robot's line of fire.
 2. **Arena e-stop**: `arena/{arena_id}/estop` (retained, QoS 1) →
    every robot SAFE immediately. Physical e-stop button on the edge.

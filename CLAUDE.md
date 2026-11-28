@@ -9,10 +9,11 @@ score (`ARENA.md`); an AWS serverless backend handles accounts, robot
 ownership and online play. Until the hardware is ready everything runs
 in simulation: `robot_sim` (the tank) + `arena_sim` (the shared world).
 
-> **Direction 2026-11-28:** the arena game is the product. Standalone
-> human detection / alerts (design.md §2.1.1, §4.2) is secondary; human
-> detection stays only as a safety interlock (hold fire when a person
-> is in the arena, `ARENA.md` §8).
+> **Direction 2026-11-28:** the arena game is the product. The robot
+> does **not** detect people (the old YOLOv8 human-detection plan was
+> wrong): robot vision finds opponent tanks (markers) for the AI tank.
+> A person inside the arena is detected by the edge referee cameras,
+> which hold fire (`ARENA.md` §8).
 
 `design.md` is the authoritative architecture document. This file is
 the entry point — read it first, then dive into the relevant

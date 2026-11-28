@@ -5,28 +5,53 @@
   "description": "Something the owner should be notified about. QoS 1, not retained. Triggers the notification pipeline (design.md §4.2). A fault alert is sent when the condition starts; the ongoing condition is visible in state/reported.errors.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["v", "alert_id", "ts_ms", "kind", "severity"],
+  "required": [
+    "v",
+    "alert_id",
+    "ts_ms",
+    "kind",
+    "severity"
+  ],
   "properties": {
-    "v": { "$ref": "common.schema.json#/$defs/schema_v" },
+    "v": {
+      "$ref": "common.schema.json#/$defs/schema_v"
+    },
     "alert_id": {
       "description": "UUID; lets consumers de-duplicate QoS 1 redeliveries.",
       "type": "string",
       "format": "uuid"
     },
-    "ts_ms": { "$ref": "common.schema.json#/$defs/ts_ms" },
+    "ts_ms": {
+      "$ref": "common.schema.json#/$defs/ts_ms"
+    },
     "kind": {
       "anyOf": [
-        { "const": "HUMAN_DETECTED" },
-        { "$ref": "common.schema.json#/$defs/error_code" }
+        {
+          "const": "HUMAN_DETECTED",
+          "description": "DEPRECATED 2026-11-28, never produced: robots do not detect people (PLAN.md Phase 4). Kept only so v stays 1; remove at the next v bump.",
+          "deprecated": true
+        },
+        {
+          "$ref": "common.schema.json#/$defs/error_code"
+        }
       ]
     },
-    "severity": { "enum": ["INFO", "WARN", "CRITICAL"] },
+    "severity": {
+      "enum": [
+        "INFO",
+        "WARN",
+        "CRITICAL"
+      ]
+    },
     "confidence": {
-      "description": "Detection confidence, HUMAN_DETECTED only.",
+      "description": "Detection confidence; only for the deprecated HUMAN_DETECTED kind.",
       "type": "number",
       "minimum": 0,
       "maximum": 1
     },
-    "detail": { "type": "string", "maxLength": 256 }
+    "detail": {
+      "type": "string",
+      "maxLength": 256
+    }
   }
 }
