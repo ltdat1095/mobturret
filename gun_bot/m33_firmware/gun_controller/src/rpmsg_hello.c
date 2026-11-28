@@ -1,27 +1,34 @@
 /*
- * MobTurret M33 firmware — RPMsg hello-world (low-level openamp API).
+ * MobTurret M33 firmware — RPMsg bring-up (remote side, low-level OpenAMP).
  *
- * Port of the upstream imx93 sample (nxp_zephyr/samples/subsys/ipc/
- * openamp_rsc_table/src/main_remote.c) adapted for our two endpoints:
- *   - "turret-ctrl"      — inbound commands from the A55
- *   - "turret-telemetry" — outbound telemetry to the A55
+ * Port of the upstream NXP/Zephyr sample
+ * nxp_zephyr/samples/subsys/ipc/openamp_rsc_table/src/main_remote.c.
+ * Addresses come from the board overlay (see gun_bot/RPMSG.md §1):
+ * MU1 side A channel 1, rsc table 0x2001e000, shm 0xa4000000.
  *
- * Uses the low-level rpmsg_init_vdev / rpmsg_create_ept API instead
- * of the rpmsg_service high-level wrapper, which proved to wedge
- * the M33's LPUART2 console on i.MX93 (the high-level service init
- * takes a mutex that the printk flush path also needs).
+ * Bring-up sequence (rpmsg_mng thread):
+ *   1. metal_init, map shm + resource table, enable the IPM (MU1)
+ *   2. create the virtio device from the rsc table and wait for the
+ *      A55 virtio driver (status DRIVER_OK, written ~500 ms after
+ *      remoteproc start — fsl,startup-delay-ms in the A55 DTB)
+ *   3. init both vrings with the addresses Linux wrote into the table
+ *   4. rpmsg_init_vdev, then create the "turret-ctrl" endpoint; the
+ *      name-service announcement makes the A55 create the channel
+ *      virtio0.turret-ctrl.-1.<addr>
+ *   5. loop: each MU kick -> process all vrings
  *
- * The LPUART3 ping-scan thread is independent (in main.cpp) and
- * keeps running in parallel.
+ * Phase-0 behaviour: "turret-ctrl" echoes every message back
+ * verbatim, so the A55 can verify the link end to end. The real
+ * IPC.md handlers replace the echo in R1.
  */
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/ipm.h>
 #include <zephyr/sys/printk.h>
-#include <zephyr/init.h>
 
 #include <openamp/open_amp.h>
+#include <openamp/remoteproc.h>
 #include <metal/sys.h>
 #include <metal/io.h>
 #include <resource_table.h>
@@ -29,9 +36,10 @@
 
 #include <string.h>
 
-/* DT-derived addresses and sizes for the chosen IPC nodes. */
 #define SHM_START_ADDR DT_REG_ADDR(DT_CHOSEN(zephyr_ipc_shm))
 #define SHM_SIZE       DT_REG_SIZE(DT_CHOSEN(zephyr_ipc_shm))
+
+#define CTRL_EPT_NAME "turret-ctrl"
 
 #if CONFIG_IPM_MAX_DATA_SIZE > 0
 #define IPM_SEND(dev, w, id, d, s) ipm_send(dev, w, id, d, s)
@@ -55,155 +63,180 @@ static void *rsc_table;
 static struct rpmsg_device *rpdev;
 
 static struct rpmsg_endpoint ctrl_ept;
-static struct rpmsg_endpoint telem_ept;
 
-static K_SEM_DEFINE(data_sem, 0, 1);
+static K_SEM_DEFINE(kick_sem, 0, 1);
+
+static volatile uint32_t rx_count;
 
 static void platform_ipm_callback(const struct device *dev, void *context,
 				  uint32_t id, volatile void *data)
 {
-	(void)dev;
-	(void)context;
-	(void)data;
-	k_sem_give(&data_sem);
-}
-
-static int hello_rx_cb(struct rpmsg_endpoint *ept, void *data,
-		       size_t len, uint32_t src, void *priv)
-{
-	(void)ept;
-	(void)src;
-	(void)priv;
-	if (data == NULL || len == 0U) {
-		return RPMSG_SUCCESS;
-	}
-	/* Trim trailing CR/LF for cleaner console output. */
-	while (len > 0U
-	       && (((const char *)data)[len - 1U] == '\n'
-		   || ((const char *)data)[len - 1U] == '\r')) {
-		len--;
-	}
-	if (len == 0U) {
-		return RPMSG_SUCCESS;
-	}
-	/* Tag the receive with the endpoint name so we can tell
-	 * ctrl and telemetry apart. */
-	const char *tag = (ept == &ctrl_ept) ? "ctrl" : "telemetry";
-	printk("[m33 rx:%s] %.*s\n", tag, (int)len, (const char *)data);
-	return RPMSG_SUCCESS;
+	ARG_UNUSED(dev);
+	ARG_UNUSED(context);
+	ARG_UNUSED(id);
+	ARG_UNUSED(data);
+	k_sem_give(&kick_sem);
 }
 
 static int mailbox_notify(void *priv, uint32_t id)
 {
-	(void)priv;
+	ARG_UNUSED(priv);
 	IPM_SEND(ipm_handle, 0, id, &id, 4);
 	return 0;
 }
 
-static struct rpmsg_device *platform_create_rpmsg_vdev(
-	unsigned int vdev_index, unsigned int role,
-	void (*rst_cb)(struct virtio_device *vdev),
-	rpmsg_ns_bind_cb ns_cb)
+/* Phase 0: echo. Runs in the rpmsg_mng thread (inside
+ * rproc_virtio_notified), so keep it short. */
+static int ctrl_rx_cb(struct rpmsg_endpoint *ept, void *data, size_t len,
+		      uint32_t src, void *priv)
+{
+	ARG_UNUSED(src);
+	ARG_UNUSED(priv);
+
+	rx_count++;
+	printk("[rpmsg] rx #%u len=%u\n", (unsigned)rx_count, (unsigned)len);
+
+	int ret = rpmsg_send(ept, data, len);
+
+	if (ret < 0) {
+		printk("[rpmsg] echo failed: %d\n", ret);
+	}
+	return RPMSG_SUCCESS;
+}
+
+static void ctrl_unbind_cb(struct rpmsg_endpoint *ept)
+{
+	ARG_UNUSED(ept);
+	printk("[rpmsg] " CTRL_EPT_NAME " unbound by A55\n");
+}
+
+static int platform_init(void)
+{
+	struct metal_init_params metal_params = METAL_INIT_DEFAULTS;
+	int rsc_size;
+	int ret;
+
+	ret = metal_init(&metal_params);
+	if (ret) {
+		printk("[rpmsg] metal_init failed: %d\n", ret);
+		return ret;
+	}
+
+	metal_io_init(shm_io, (void *)SHM_START_ADDR, &shm_physmap, SHM_SIZE,
+		      -1, 0, addr_translation_get_ops(shm_physmap));
+
+	rsc_table_get(&rsc_table, &rsc_size);
+	rsc_tab_physmap = (uintptr_t)rsc_table;
+	metal_io_init(rsc_io, rsc_table, &rsc_tab_physmap, rsc_size, -1, 0,
+		      NULL);
+
+	if (!device_is_ready(ipm_handle)) {
+		printk("[rpmsg] IPM (MU1) not ready\n");
+		return -ENODEV;
+	}
+	ipm_register_callback(ipm_handle, platform_ipm_callback, NULL);
+	ret = ipm_set_enabled(ipm_handle, 1);
+	if (ret) {
+		printk("[rpmsg] ipm_set_enabled failed: %d\n", ret);
+		return ret;
+	}
+	return 0;
+}
+
+static struct rpmsg_device *platform_create_rpmsg_vdev(void)
 {
 	struct fw_rsc_vdev_vring *vring_rsc;
 	struct virtio_device *vdev;
 	int ret;
 
-	(void)vdev_index;
-	(void)role;
-	(void)rst_cb;
-
 	vdev = rproc_virtio_create_vdev(VIRTIO_DEV_DEVICE, VDEV_ID,
-					rsc_table_to_vdev(rsc_table),
-					rsc_io, NULL, mailbox_notify, NULL);
+					rsc_table_to_vdev(rsc_table), rsc_io,
+					NULL, mailbox_notify, NULL);
 	if (!vdev) {
-		printk("[m33] rproc_virtio_create_vdev failed\n");
+		printk("[rpmsg] rproc_virtio_create_vdev failed\n");
 		return NULL;
 	}
 
-	/* Block until the host-side virtio is up. */
+	printk("[rpmsg] waiting for A55 virtio driver...\n");
 	rproc_virtio_wait_remote_ready(vdev);
 
 	vring_rsc = rsc_table_get_vring0(rsc_table);
+	printk("[rpmsg] vring0 da=0x%08x num=%u  ",
+	       (unsigned)vring_rsc->da, (unsigned)vring_rsc->num);
 	ret = rproc_virtio_init_vring(vdev, 0, vring_rsc->notifyid,
 				      (void *)vring_rsc->da, rsc_io,
 				      vring_rsc->num, vring_rsc->align);
 	if (ret) {
-		printk("[m33] init vring 0 failed: %d\n", ret);
+		printk("\n[rpmsg] init vring0 failed: %d\n", ret);
 		goto fail;
 	}
 
 	vring_rsc = rsc_table_get_vring1(rsc_table);
+	printk("vring1 da=0x%08x\n", (unsigned)vring_rsc->da);
 	ret = rproc_virtio_init_vring(vdev, 1, vring_rsc->notifyid,
 				      (void *)vring_rsc->da, rsc_io,
 				      vring_rsc->num, vring_rsc->align);
 	if (ret) {
-		printk("[m33] init vring 1 failed: %d\n", ret);
+		printk("[rpmsg] init vring1 failed: %d\n", ret);
 		goto fail;
 	}
 
-	ret = rpmsg_init_vdev(&rvdev, vdev, ns_cb, shm_io, NULL);
+	ret = rpmsg_init_vdev(&rvdev, vdev, NULL, shm_io, NULL);
 	if (ret) {
-		printk("[m33] rpmsg_init_vdev failed: %d\n", ret);
+		printk("[rpmsg] rpmsg_init_vdev failed: %d\n", ret);
 		goto fail;
 	}
-
 	return rpmsg_virtio_get_rpmsg_device(&rvdev);
+
 fail:
 	rproc_virtio_remove_vdev(vdev);
 	return NULL;
 }
 
-/* This is the binding callback invoked when the host-side
- * RPMSG_CREATE_EPT_IOCTL announces an endpoint. We only handle
- * our two named endpoints. */
-static void new_service_cb(struct rpmsg_device *rdev, const char *name,
-			   uint32_t src)
-{
-	(void)rdev;
-	(void)src;
-	if (strcmp(name, "turret-ctrl") == 0) {
-		rpmsg_create_ept(&ctrl_ept, rdev, "turret-ctrl",
-				 RPMSG_ADDR_ANY, src, hello_rx_cb, NULL);
-	} else if (strcmp(name, "turret-telemetry") == 0) {
-		rpmsg_create_ept(&telem_ept, rdev, "turret-telemetry",
-				 RPMSG_ADDR_ANY, src, hello_rx_cb, NULL);
-	}
-}
-
-/* v31: enable the IPM device in a POST_KERNEL SYS_INIT hook so
- * the A55's kick reaches us even before rpmsg_mng_task runs. */
-static int rpmsg_ipm_init(void)
-{
-	if (!device_is_ready(ipm_handle)) {
-		return -ENODEV;
-	}
-	ipm_register_callback(ipm_handle, platform_ipm_callback, NULL);
-	ipm_set_enabled(ipm_handle, 1);
-	return 0;
-}
-SYS_INIT(rpmsg_ipm_init, POST_KERNEL, 49);
-
 static void rpmsg_mng_task(void *a, void *b, void *c)
 {
-	(void)a; (void)b; (void)c;
-	(void)shm_io; (void)shm_physmap; (void)rsc_io; (void)rsc_tab_physmap;
-	(void)ipm_handle; (void)rpdev; (void)rsc_table;
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+
+	printk("[rpmsg] init (rsc table @ 0x%08x, shm @ 0x%08x)\n",
+	       (unsigned)DT_REG_ADDR(DT_CHOSEN(zephyr_ipc_rsc_table)),
+	       (unsigned)SHM_START_ADDR);
+
+	if (platform_init() != 0) {
+		return;
+	}
+
+	rpdev = platform_create_rpmsg_vdev();
+	if (!rpdev) {
+		return;
+	}
+
+	int ret = rpmsg_create_ept(&ctrl_ept, rpdev, CTRL_EPT_NAME,
+				   RPMSG_ADDR_ANY, RPMSG_ADDR_ANY, ctrl_rx_cb,
+				   ctrl_unbind_cb);
+	if (ret) {
+		printk("[rpmsg] create ept " CTRL_EPT_NAME " failed: %d\n", ret);
+		return;
+	}
+	printk("[rpmsg] LINK UP: endpoint " CTRL_EPT_NAME " addr=0x%x\n",
+	       (unsigned)ctrl_ept.addr);
 
 	while (true) {
-		k_sleep(K_SECONDS(1));
+		if (k_sem_take(&kick_sem, K_FOREVER) == 0) {
+			rproc_virtio_notified(rvdev.vdev, RSC_NOTIFY_ID_ANY);
+		}
 	}
 }
 
-#define RPMSG_MNG_STACK 2048
+#define RPMSG_MNG_STACK 4096
 K_THREAD_STACK_DEFINE(rpmsg_mng_stack, RPMSG_MNG_STACK);
 static struct k_thread rpmsg_mng_thread;
 
 void rpmsg_hello_start(void)
 {
 	k_thread_create(&rpmsg_mng_thread, rpmsg_mng_stack,
-			K_THREAD_STACK_SIZEOF(rpmsg_mng_stack),
-			rpmsg_mng_task, NULL, NULL, NULL,
-			8, 0, K_NO_WAIT);
+			K_THREAD_STACK_SIZEOF(rpmsg_mng_stack), rpmsg_mng_task,
+			NULL, NULL, NULL, K_PRIO_COOP(8), 0, K_NO_WAIT);
 	k_thread_name_set(&rpmsg_mng_thread, "rpmsg_mng");
 }

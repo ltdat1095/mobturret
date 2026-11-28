@@ -112,111 +112,13 @@ static int imx93_m33_clock_init(void)
 	CLOCK_SetRootClock(kCLOCK_Root_Lpuart3, &rootCfg);
 	CLOCK_EnableClock(kCLOCK_Lpuart3);
 	/* RPMsg/OpenAMP link: enable the Mu_A IP gate so the MBOX
-	 * driver can read/write the MU1 registers at 0x44230000.
-	 * Mu_A is the AON-domain MU1 peripheral; it has no clock
-	 * root (24 MHz direct from osc) so just the IP gate. */
+	 * driver can read/write MU1 side A at 0x44220000 (the M33's
+	 * side; the A55 uses side B at 0x44230000). No clock root
+	 * (24 MHz direct from osc), so just the IP gate. */
 	CLOCK_EnableClock(kCLOCK_Mu_A);
 	return 0;
 }
 SYS_INIT(imx93_m33_clock_init, PRE_KERNEL_1, 0);
-
-/* ===========================================================================
- * PRE_KERNEL_1 prio 1: direct MPU register programming for the
- * A55-DRAM addresses used by the RPMsg link.
- *
- * The Zephyr fork's MPU region table in
- * `arch/arm/core/mpu/arm_mpu_regions.c` is a static C array that
- * doesn't include child MPU regions from the devicetree. The
- * `zephyr,ipc_rsc_table` chosen node points to 0x2021e000 (A55
- * DRAM), and the A55 DTB's vdev0vrings are at 0xa4000000 — both
- * outside the M33's default MPU regions. Without this hook,
- * `rsc_table_get()` does `memcpy(0x2021e000, &resource_table, 88)`
- * and faults.
- *
- * Region layout (8 MPU regions available on ARMv8-M, 2 already used
- * by Zephyr for FLASH + SRAM, 6 free):
- *   rgn 0: FLASH (0x0ffe0000)  — Zephyr configures this
- *   rgn 1: SRAM  (0x20000000)  — Zephyr configures this
- *   rgn 2: 0x20200000 1 MB      — rsc-table region (this hook)
- *   rgn 3: 0xa4000000 64 KB     — vdev0vrings (this hook)
- *
- * Run at PRE_KERNEL_1 prio 1 — after Zephyr's own MPU init
- * (PRE_KERNEL_1 prio 0) and before any device driver probes that
- * might dereference 0x2021e000. Actually, Zephyr's
- * arm_mpu_configure_static_mpu_regions runs at PRE_KERNEL_1 default
- * priority. We run at prio 1, after it.
- * =========================================================================*/
-
-#define MPU_RNR       (*(volatile uint32_t *)0xE000ED98UL)
-#define MPU_RBAR      (*(volatile uint32_t *)0xE000ED9CUL)
-#define MPU_RLAR      (*(volatile uint32_t *)0xE000EDA0UL)
-#define MPU_CTRL      (*(volatile uint32_t *)0xE000ED94UL)
-
-/* ARMv8-M MAIR attributes (one byte = outer attr<<4 | inner attr).
- * Used as AttrIndx in our MPU region setup.
- *   MPU_ATTR_NORMAL_NC: outer=0x4 (WB-NC), inner=0x4 (WB-NC)
- *   MPU_ATTR_DEVICE:    outer=0x0 (Device-nGnRnE), inner=0x0 (Device-nGnRnE) */
-#define MPU_ATTR_NORMAL_NC  0x44U
-#define MPU_ATTR_DEVICE     0x00U
-
-static inline void mpu_program_region(uint32_t rgn, uint32_t base,
-				      uint32_t limit, uint8_t attr)
-{
-	/* ARMv8-M (Cortex-M33) RLAR layout:
-	 *   [31:5]  LIMIT  (end address, aligned)
-	 *   [3:1]   AttrIndx  (MAIR index)
-	 *   [0]     EN  (region enable)
-	 *
-	 * MAIR byte layout for Normal Non-Cacheable (0x44):
-	 *   outer attr 0x4 = Write-Back Non-cacheable
-	 *   inner attr 0x4 = Write-Back Non-cacheable
-	 *
-	 * MAIR byte layout for Device (0x00):
-	 *   outer 0x0 = Device-nGnRnE
-	 *   inner 0x0 = Device-nGnRnE
-	 * AttrIndx = 0 (we use MAIR[0] for Normal-NC, MAIR[1] for Device)
-	 */
-	uint8_t attr_idx = (attr == 0x00U) ? 1U : 0U;
-
-	MPU_RNR = rgn & 0x7U;
-	MPU_RBAR = base & 0xFFFFFFE0U;        /* BASE[31:5] */
-	MPU_RLAR = (limit & 0xFFFFFFE0U) |     /* LIMIT[31:5] */
-		   ((attr_idx & 0x7U) << 1) |  /* AttrIndx[2:0] */
-		   0x1U;                        /* EN (bit 0) */
-	__asm__ volatile("dsb 0xf" ::: "memory");
-	__asm__ volatile("isb 0xf" ::: "memory");
-}
-
-static int imx93_m33_mpu_init(void)
-{
-	/* v32: also add MU1A peripheral register region.
-	 *
-	 * MPU region 0 (FLASH) and 1 (SRAM) are configured by
-	 * Zephyr's arm_mpu_configure_static_mpu_regions. We add:
-	 *   rgn 2: 0x20200000 1 MB    — A55-DRAM rsc-table
-	 *   rgn 3: 0x44230000 4 KB    — M33's MU1A registers
-	 *   rgn 4: 0xa4000000 64 KB   — A55-DRAM vdev0vrings
-	 * (3 new regions, total 5 of 8 available). */
-
-	/* Region 2: rsc-table + vdevbuffer — 0x20200000, 1 MB */
-	mpu_program_region(2U, 0x20200000U, 0x20300000U - 1U,
-			  MPU_ATTR_NORMAL_NC);
-
-	/* Region 3: M33 MU1A registers — 0x44230000, 4 KB.
-	 * Device memory (nGnRnE): no gather, no reorder, no early
-	 * write acknowledge. */
-	mpu_program_region(3U, 0x44230000U, 0x44231000U - 1U,
-			  MPU_ATTR_DEVICE);
-
-	/* Region 4: vdev0vrings — 0xa4000000, 64 KB */
-	mpu_program_region(4U, 0xa4000000U, 0xa4010000U - 1U,
-			  MPU_ATTR_NORMAL_NC);
-
-	__asm__ volatile("dsb 0xf" ::: "memory");
-	__asm__ volatile("isb 0xf" ::: "memory");
-	return 0;
-}
-SYS_INIT(imx93_m33_mpu_init, PRE_KERNEL_1, 1);
 
 /* ===========================================================================
  * PRE_KERNEL_1 prio 60: force LPUART3 BAUD to 1 Mbaud.

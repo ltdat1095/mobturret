@@ -1,5 +1,9 @@
 # RPMSG port bisect — 2026-09-03 (v26–v33)
 
+> **Superseded 2026-11-28.** RPMsg now works. The MU1 `0x44230000`
+> override, rsc table at `0x2021e000` and hand-written MPU regions
+> described here were the bug, not the fix — see `RPMSG.md` §8.
+
 **Status (as of end of session):** M33 firmware is alive on every
 iteration. LPUART2 console is silent. A55-side virtio link comes
 up (registered virtio0, /dev/rpmsg_ctrl0 exists). The A55's

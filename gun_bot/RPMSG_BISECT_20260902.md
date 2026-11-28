@@ -1,5 +1,9 @@
 # RPMSG port bisect — 2026-09-02
 
+> **Superseded 2026-11-28.** RPMsg now works. The MU1 `0x44230000`
+> override, rsc table at `0x2021e000` and hand-written MPU regions
+> described here were the bug, not the fix — see `RPMSG.md` §8.
+
 **Status: link is half-up. A55 side works (virtio host online,
 `/dev/rpmsg_ctrl0` exists, `rpmsg_char` driver loaded). M33 side
 never registers an endpoint. LPUART2 console is silent on every

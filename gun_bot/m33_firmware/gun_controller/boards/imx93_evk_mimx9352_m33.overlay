@@ -1,13 +1,24 @@
-/*
- * v22: add back the proper overlay (MU1 fix, ipc0_mbox, shmem,
- * rsc_table, chosen) AND add MPU regions to grant the M33 access
- * to the A55-DRAM addresses used for vdev0vrings and the
- * resource table. Without these MPU regions, the M33's
- * `memcpy(0x2021e000, ...)` in rsc_table_get() faults because
- * `0x2021e000` is outside the M33's default MPU regions.
- */
-
 /* SPDX-License-Identifier: Apache-2.0 */
+
+/*
+ * RPMsg addresses follow the upstream NXP sample
+ * (nxp_zephyr/samples/subsys/ipc/openamp_rsc_table/boards/
+ * imx93_evk_mimx9352_m33.overlay) and the A55 DTB on the board.
+ * All addresses here are M33-side (see gun_bot/RPMSG.md §1):
+ *
+ *   MU1     — the M33 drives side A (0x44220000, dtsi default).
+ *             The A55 DTB's mailbox@44230000 is side B, i.e. the
+ *             A55's own end of the same MU. Do NOT override reg.
+ *             A55 uses TX/RX channel index 1 (mboxes = <&mu1 0 1>,
+ *             <&mu1 1 1>, <&mu1 3 1>), so we use channel 1 both ways.
+ *   rsc     — M33 DTCM 0x2001e000 == A55 view 0x2021e000
+ *             (DTB reserved-memory rsc-table@2021e000).
+ *   shmem   — 0xa4000000..0xa4120000: vdev0/1 vrings + vdevbuffer.
+ *             Same address from both cores (DDR).
+ *
+ * No extra MPU regions are needed: privileged code uses the
+ * default memory map for addresses outside Zephyr's static regions.
+ */
 
 /* LPUART3 — servo bus */
 &lpuart3 {
@@ -17,57 +28,33 @@
 	pinctrl-names = "default";
 };
 
-/* MU1 — override the dtsi address to match the A55 DTB */
 &mu1 {
-	reg = <0x44230000 DT_SIZE_K(4)>;
 	status = "okay";
 };
 
-/* MPU regions: allow the M33 to access the A55-DRAM addresses
- * used by the RPMsg link. Without these, the memcpy in
- * rsc_table_get() faults and wedges the printk backend.
- *
- * The mpu@e000ed90 inherits #address-cells=2, #size-cells=1
- * from somewhere in the chain (the DTS compiler reports 2
- * for #address-cells). reg = <addr_hi addr_lo size>. */
-&mpu {
-	/* vdev0vrings (A55 DTB: vdev0vring0@a4000000,
-	 * vdev0vring1@a4008000) — 64 KB at 0xa4000000. */
-	mpu_region_a4000000: mpu-region@a4000000 {
-		compatible = "arm,armv8m-mpu-region";
-		reg = <0x0 0xa4000000 0x10000>;
-		region = <0xa4000000 0x10000>;
-		attr = <0x9U 0x6U>;
-	};
-
-	/* rsc-table (0x2021e000) — 1 MB at 0x20200000. */
-	mpu_region_20200000: mpu-region@20200000 {
-		compatible = "arm,armv8m-mpu-region";
-		reg = <0x0 0x20200000 0x100000>;
-		region = <0x20200000 0x100000>;
-		attr = <0x9U 0x6U>;
-	};
+/* Keep Zephyr's RAM out of the resource-table page:
+ * DTCM 0x20000000..0x2001e000 (120 KB) for Zephyr, 0x2001e000 (4 KB)
+ * for the rsc table, last 4 KB stays reserved for the M33 ROM. */
+&dtcm {
+	reg = <0x20000000 DT_SIZE_K(120)>;
 };
 
 &{/} {
-	/* IPM device on MU1 channel 0 (tx) / 1 (rx) */
 	ipc0_mbox: mailbox {
 		compatible = "zephyr,mbox-ipm";
-		mboxes = <&mu1 0>, <&mu1 1>;
+		mboxes = <&mu1 1>, <&mu1 1>;
 		mbox-names = "tx", "rx";
 		status = "okay";
 	};
 
-	/* shmem — A55 DTB vdevbuffer@a4020000 (1 MB) */
-	shmem: ipc_shm@a4020000 {
+	shmem: memory@a4000000 {
 		compatible = "mmio-sram";
-		reg = <0xa4020000 0x100000>;
+		reg = <0xa4000000 0x120000>;
 	};
 
-	/* rsc-table — A55 DTB rsc-table@2021e000 (4 KB) */
-	rsc_table: ipc_rsc_table@2021e000 {
+	rsc_table: memory@2001e000 {
 		compatible = "mmio-sram";
-		reg = <0x2021e000 0x1000>;
+		reg = <0x2001e000 0x1000>;
 	};
 
 	chosen {
