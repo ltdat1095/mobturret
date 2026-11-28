@@ -17,8 +17,14 @@ import (
 	"mobturret/server/internal/payload"
 )
 
-// Subscriptions consumed by the authority (design.md §3.2.1).
-var Subscriptions = []string{"turret/+/state/reported", "turret/+/telemetry", "turret/+/status"}
+// Subscriptions consumed by the authority (design.md §3.2.1). The signaling
+// topic carries the robot's WebRTC handshake messages (design.md §3.4).
+var Subscriptions = []string{
+	"turret/+/state/reported",
+	"turret/+/telemetry",
+	"turret/+/status",
+	"turret/+/signal/out",
+}
 
 type Options struct {
 	BrokerURL string
@@ -136,4 +142,35 @@ func (c *Client) Close() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = c.cm.Disconnect(ctx)
+}
+
+// PublishSignal relays one signaling message to the robot
+// (turret/{id}/signal/in). Not retained: a stale handshake is worthless.
+func (c *Client) PublishSignal(ctx context.Context, robotID string, body []byte) error {
+	return c.Publish(ctx, "turret/"+robotID+"/signal/in", body, 1, false)
+}
+
+// Publish publishes on an arbitrary topic, QoS 1, and waits for the PUBACK.
+func (c *Client) Publish(ctx context.Context, topic string, body []byte, qos byte, retain bool) error {
+	if c.cm == nil {
+		return errors.New("mqtt client not started")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := c.cm.AwaitConnection(ctx); err != nil {
+		return fmt.Errorf("mqtt not connected: %w", err)
+	}
+	resp, err := c.cm.Publish(ctx, &paho.Publish{
+		Topic:   topic,
+		QoS:     qos,
+		Retain:  retain,
+		Payload: body,
+	})
+	if err != nil {
+		return fmt.Errorf("publish %s: %w", topic, err)
+	}
+	if resp != nil && resp.ReasonCode >= 0x80 {
+		return fmt.Errorf("publish %s: broker reason code 0x%02x", topic, resp.ReasonCode)
+	}
+	return nil
 }

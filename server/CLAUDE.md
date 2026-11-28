@@ -110,6 +110,9 @@ server/
 │   ├── db/                           # db.Users / db.Turrets interfaces + DynamoDB impl (SQLite for the arena edge later)
 │   │   └── memdb/                    # test-only in-memory Users + Turrets (unit tests, no DynamoDB Local)
 │   ├── payload/                      # contracts/mqtt payloads: typed desired, tolerant validation of reported/telemetry/status
+│   ├── rtc/                          # Phase 3: rtc-session, lease renew/release (holder per robot, in memory), signaling relay (HTTP ⇄ MQTT signal/{in,out})
+│   ├── lease/                        # controller lease ES256 issue/verify (same key as user JWTs, contracts/rtc/lease.schema.json)
+│   ├── webui/                        # DEV_UI=true: browser harness at /dev/rtc (relay signaling, aim/fire)
 │   ├── turrets/                      # authority logic: provision, claim, PATCH desired (versioned, republish-if-newer), ingest, lifecycle
 │   ├── mqtt/                         # paho.golang autopaho connection (publish desired, subscribe robot topics)
 │   ├── iot/                          # IoT Data Plane publisher (PUBLISHER=iot)

@@ -17,6 +17,7 @@ import (
 	"mobturret/server/internal/db"
 	mw "mobturret/server/internal/middleware"
 	"mobturret/server/internal/payload"
+	"mobturret/server/internal/rtc"
 	"mobturret/server/internal/turrets"
 )
 
@@ -26,10 +27,11 @@ type Handlers struct {
 	users   db.Users
 	tokens  *auth.Tokens
 	turrets *turrets.Service
+	rtc     *rtc.Service
 }
 
-func New(users db.Users, tokens *auth.Tokens, ts *turrets.Service) *Handlers {
-	return &Handlers{users: users, tokens: tokens, turrets: ts}
+func New(users db.Users, tokens *auth.Tokens, ts *turrets.Service, rs *rtc.Service) *Handlers {
+	return &Handlers{users: users, tokens: tokens, turrets: ts, rtc: rs}
 }
 
 // Register mounts every route of the OpenAPI contract.
@@ -45,6 +47,12 @@ func (h *Handlers) Register(r *gin.Engine) {
 	authed.GET("/turrets", h.listTurrets)
 	authed.GET("/turrets/:robot_id", h.getTurret)
 	authed.PATCH("/turrets/:robot_id/desired", h.patchDesired)
+	// Real-time plane (design.md §3.3-§3.4).
+	authed.POST("/turrets/:robot_id/rtc-session", h.rtcSession)
+	authed.POST("/turrets/:robot_id/rtc-signal", h.rtcSignalIn)
+	authed.GET("/turrets/:robot_id/rtc-signal", h.rtcSignalOut)
+	authed.POST("/turrets/:robot_id/lease", h.leaseRenew)
+	authed.DELETE("/turrets/:robot_id/lease", h.leaseRelease)
 
 	r.NoRoute(func(c *gin.Context) {
 		mw.AbortWithError(c, http.StatusNotFound, mw.CodeNotFound, "no such route")
@@ -118,6 +126,10 @@ func fail(c *gin.Context, err error) {
 		mw.AbortWithError(c, http.StatusForbidden, mw.CodeInvalidClaim, "unknown robot or wrong claim code")
 	case errors.Is(err, db.ErrAlreadyClaimed):
 		mw.AbortWithError(c, http.StatusConflict, mw.CodeAlreadyClaimed, "robot is owned by another user")
+	case errors.Is(err, rtc.ErrRobotOffline):
+		mw.AbortWithError(c, http.StatusConflict, mw.CodeRobotOffline, "robot is offline")
+	case errors.Is(err, rtc.ErrLeaseHeld):
+		mw.AbortWithError(c, http.StatusConflict, mw.CodeLeaseHeld, "another controller holds the lease")
 	case errors.Is(err, db.ErrEmailTaken):
 		mw.AbortWithError(c, http.StatusConflict, mw.CodeEmailTaken, "email already registered")
 	default:

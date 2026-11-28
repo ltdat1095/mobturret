@@ -53,6 +53,8 @@ const (
 	CodeEmailTaken       = "EMAIL_TAKEN"
 	CodeInvalidClaim     = "INVALID_CLAIM"
 	CodeAlreadyClaimed   = "ALREADY_CLAIMED"
+	CodeRobotOffline     = "ROBOT_OFFLINE"
+	CodeLeaseHeld        = "LEASE_HELD"
 	CodeInternal         = "INTERNAL"
 )
 
