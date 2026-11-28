@@ -56,6 +56,8 @@ add_compile_options(-Wall -Wextra)
 add_subdirectory(core)
 add_subdirectory(sim)
 add_subdirectory(apps/robot_sim)
+add_subdirectory(arena)
+add_subdirectory(apps/arena_sim)
 
 if(BUILD_TESTING)
   find_package(GTest REQUIRED)

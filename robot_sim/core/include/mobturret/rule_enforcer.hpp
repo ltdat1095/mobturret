@@ -1,5 +1,6 @@
 // Decides whether a real-time fire / target request may go to the
-// hardware: mode, armed, e-stop, match phase, ammo, cooldown.
+// hardware: mode, armed, e-stop, match phase, hp, ammo, cooldown; and
+// whether the tank may drive.
 // Fire / target only ever arrive from the real-time plane (Phase 1:
 // the local console); never from MQTT.
 #pragma once
@@ -49,7 +50,22 @@ class RuleEnforcer {
   // so fire and target are only honoured in MANUAL (AUTO = AI drives).
   std::optional<RefuseReason> check_fire(int64_t now_ms) const;
   void record_shot(int64_t now_ms);
+  // The turret may still be aimed while eliminated (hp = 0) or outside
+  // the LIVE phase (look around / line up before the start); only fire and
+  // drive are blocked by the match rules.
   bool target_allowed() const { return lease_ok() && !estopped_ && mode_ == Mode::MANUAL; }
+
+  // Track drive (tank hull): like target, plus the match rules — refused
+  // while rules.hp == 0 (eliminated) or rules.match_phase is set and not
+  // LIVE. Not tied to `armed` (armed is the blaster only).
+  bool drive_allowed() const { return target_allowed() && in_play(); }
+
+  // Match rules allow play: match_phase null/absent (standalone) or LIVE,
+  // and hp null/absent or > 0.
+  bool in_play() const { return (!match_phase_ || *match_phase_ == "LIVE") && (!hp_ || *hp_ > 0); }
+
+  const std::optional<std::string>& match_phase() const { return match_phase_; }
+  std::optional<uint32_t> hp() const { return hp_; }
 
   std::optional<uint32_t> ammo_left() const { return ammo_; }
   uint32_t cooldown_remaining_ms(int64_t now_ms) const;
@@ -60,6 +76,7 @@ class RuleEnforcer {
   bool estopped_ = false;
   uint32_t cooldown_ms_ = 250;
   std::optional<std::string> match_phase_;
+  std::optional<uint32_t> hp_;
   std::optional<uint32_t> ammo_;
   std::optional<std::optional<uint32_t>> last_desired_ammo_;  // outer nullopt = not specified
   std::optional<int64_t> last_shot_ms_;

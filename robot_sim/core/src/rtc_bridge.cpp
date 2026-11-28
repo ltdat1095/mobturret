@@ -70,6 +70,7 @@ void RtcBridge::tick() {
     robot_.force_safe("controller lease expired");
   }
   apply_aim(now);
+  apply_drive(now);
   if (session_ && session_->connected() && now - last_status_ms_ >= cfg_.status_period_ms) send_status(now);
   last_tick_ms_ = now;
 }
@@ -100,7 +101,9 @@ void RtcBridge::handle(const std::string& channel, const std::string& payload) {
     } else if (channel == "fire" && type == "fire") {
       handle_fire(m.at("seq").get<int64_t>());
     } else if (channel == "control" && type == "aim") {
-      handle_aim(m.at("seq").get<int64_t>(), m.at("yaw").get<double>(), m.at("pitch").get<double>());
+      // throttle / turn are optional (turret-only clients): missing = 0.
+      handle_aim(m.at("seq").get<int64_t>(), m.at("yaw").get<double>(), m.at("pitch").get<double>(),
+                 m.value("throttle", 0.0), m.value("turn", 0.0));
     } else {
       spdlog::debug("rtc: ignored '{}' on {}", type, channel);  // tolerant consumer
     }
@@ -145,13 +148,31 @@ void RtcBridge::handle_lease(const std::string& token) {
   send("fire", json{{"v", 1}, {"type", "lease_ack"}, {"ok", true}, {"lease_exp_ms", lease_exp_ms_}}.dump());
 }
 
-void RtcBridge::handle_aim(int64_t seq, double yaw, double pitch) {
+void RtcBridge::handle_aim(int64_t seq, double yaw, double pitch, double throttle, double turn) {
   if (seq <= aim_seq_) return;  // reordered on the unordered channel
-  if (!std::isfinite(yaw) || !std::isfinite(pitch) || std::abs(yaw) > 1 || std::abs(pitch) > 1) return;
+  auto bad = [](double v) { return !std::isfinite(v) || std::abs(v) > 1; };
+  if (bad(yaw) || bad(pitch) || bad(throttle) || bad(turn)) return;  // whole message dropped
   aim_seq_ = seq;
   last_aim_ms_ = now_ms_();
   yaw_rate_ = yaw;
   pitch_rate_ = pitch;
+  throttle_ = throttle;
+  turn_ = turn;
+}
+
+void RtcBridge::apply_drive(int64_t now) {
+  // Same gates as aim (lease, dead-man), plus Robot::drive_allowed (MANUAL,
+  // no e-stop, hp > 0, match_phase absent or LIVE).
+  Drive d;
+  const bool alive = last_aim_ms_ > 0 && now - last_aim_ms_ <= cfg_.deadman_ms;
+  if (lease_valid() && alive && robot_.drive_allowed()) d = {throttle_, turn_};
+  std::lock_guard<std::mutex> lk(drive_m_);
+  applied_ = d;
+}
+
+Drive RtcBridge::applied_drive() const {
+  std::lock_guard<std::mutex> lk(drive_m_);
+  return applied_;
 }
 
 void RtcBridge::apply_aim(int64_t now) {
@@ -189,7 +210,7 @@ void RtcBridge::handle_fire(int64_t seq) {
   // Robot::fire applies every rule (lease gate → NO_LEASE, armed, mode,
   // cooldown, ammo) and emits evt/fire.
   const auto r = robot_.fire(cfg_.shot_ms);
-  if (on_fire_) on_fire_(!r.refused);
+  if (on_fire_) on_fire_(!r.refused, r.shot_seq);
   const auto snap = robot_.snapshot();
   json out{{"v", 1}, {"type", "fire_result"}, {"seq", seq}, {"result", r.refused ? "REFUSED" : "FIRED"},
            {"shot_seq", r.shot_seq}};
@@ -213,6 +234,12 @@ void RtcBridge::send_status(int64_t now) {
          {"pitch_cdeg", snap.pitch_cdeg},
          {"ammo_left", snap.ammo_left ? json(*snap.ammo_left) : json(nullptr)},
          {"cooldown_remaining_ms", snap.cooldown_remaining_ms}};
+  // Arena fields only when known (a standalone status stays unchanged).
+  if (snap.hp) m["hp"] = *snap.hp;
+  if (snap.match_phase) m["match_phase"] = *snap.match_phase;
+  if (pose_src_)
+    if (auto p = pose_src_())
+      m["pose"] = {{"x_m", p->x_m}, {"z_m", p->z_m}, {"heading_cdeg", p->heading_cdeg}};
   send("control", m.dump());
 }
 

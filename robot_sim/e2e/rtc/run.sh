@@ -6,6 +6,8 @@
 # Env overrides (to run beside another stack): MQ_PORT, DDB_PORT, API_PORT,
 # BUILD_VOLUME (docker volume holding the robot_sim build; default
 # mt-build-video), E2E_PREFIX (container names).
+# ARENA=1: also run arena_sim (from the same build) and robot_sim --arena;
+# the client then checks that status.pose moves while driving.
 set -u
 MQ_PORT=${MQ_PORT:-18830}
 DDB_PORT=${DDB_PORT:-18181}
@@ -14,15 +16,16 @@ BUILD_VOLUME=${BUILD_VOLUME:-mt-build-video}
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 W=$(mktemp -d)
 P=${E2E_PREFIX:-mt-rtc-e2e}
+ARENA=${ARENA:-0}
 cleanup() {
   kill "${SRV:-}" 2>/dev/null
-  docker rm -f $P-mq $P-ddb $P-sim >/dev/null 2>&1
+  docker rm -f $P-mq $P-ddb $P-sim $P-arena >/dev/null 2>&1
   rm -rf "$W"
 }
 trap cleanup EXIT
 
 printf 'listener 1883\nallow_anonymous true\n' >"$W/mosquitto.conf"
-docker rm -f $P-mq $P-ddb $P-sim >/dev/null 2>&1
+docker rm -f $P-mq $P-ddb $P-sim $P-arena >/dev/null 2>&1
 docker run -d --name $P-mq -p $MQ_PORT:1883 -v "$W/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" eclipse-mosquitto:2 >/dev/null
 docker run -d --name $P-ddb -p $DDB_PORT:8000 amazon/dynamodb-local >/dev/null
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$W/jwt.pem" 2>/dev/null
@@ -44,16 +47,27 @@ curl -sf localhost:$API_PORT/healthz >/dev/null || { echo "server not healthy"; 
 . "$W/robot.env"
 echo "robot $ROBOT_ID"
 
+ARENA_ARGS=""
+CLIENT_MODE=""
+if [ "$ARENA" = 1 ]; then
+  docker run --rm -v $BUILD_VOLUME:/build:ro robot_sim-dev test -x /build/apps/arena_sim/arena_sim ||
+    { echo "ARENA=1: no arena_sim in $BUILD_VOLUME (build the arena_sim target)"; exit 1; }
+  docker run -d --name $P-arena --network host -v $BUILD_VOLUME:/build:ro robot_sim-dev \
+    /build/apps/arena_sim/arena_sim --broker tcp://localhost:$MQ_PORT --client-id $P-arena >/dev/null
+  ARENA_ARGS="--arena true"
+  CLIENT_MODE=arena
+fi
 docker run -d --name $P-sim --network host -v $BUILD_VOLUME:/build:ro -v "$W:/w:ro" robot_sim-dev \
   /build/apps/robot_sim/robot_sim --robot-id "$ROBOT_ID" --broker tcp://localhost:$MQ_PORT \
-  --username "$MQTT_USERNAME" --password "$MQTT_PASSWORD" --rtc true --lease-pubkey /w/jwt.pub.pem >/dev/null
+  --username "$MQTT_USERNAME" --password "$MQTT_PASSWORD" --rtc true --lease-pubkey /w/jwt.pub.pem $ARENA_ARGS >/dev/null
 sleep 2
 
 docker run --rm --network host -v "$ROOT/robot_sim/e2e/rtc:/e:ro" python:3.12-slim sh -c \
-  "pip -q install aiortc av requests >/dev/null 2>&1 && python /e/client.py http://localhost:$API_PORT rtc-e2e@example.com correct-horse-battery '$CLAIM_QR'"
+  "pip -q install aiortc av requests >/dev/null 2>&1 && python /e/client.py http://localhost:$API_PORT rtc-e2e@example.com correct-horse-battery '$CLAIM_QR' $CLIENT_MODE"
 rc=$?
 if [ $rc != 0 ]; then
   echo "--- robot_sim"; docker logs $P-sim 2>&1 | tail -30
   echo "--- server"; tail -20 "$W/server.log"
+  [ "$ARENA" = 1 ] && { echo "--- arena_sim"; docker logs $P-arena 2>&1 | tail -20; }
 fi
 exit $rc

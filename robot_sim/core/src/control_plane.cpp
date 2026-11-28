@@ -23,6 +23,7 @@ struct ControlPlane::Impl {
   std::function<void()> on_connected;
   std::function<void(const std::string&)> on_desired;
   std::function<void(const std::string&)> on_signal;
+  std::function<void(const std::string&, const std::string&)> on_message;
   std::atomic<int> drop_request{-1};
   Clock::time_point next_attempt{};
   bool was_connected = false;
@@ -31,8 +32,13 @@ struct ControlPlane::Impl {
   // own mutex there while the handler may wait for a lock whose holder
   // is publishing (and so waiting for paho's mutex).
   std::mutex inbox_m;
-  // kind: 0 = desired state, 1 = signalling message.
-  std::deque<std::pair<int, std::string>> inbox;
+  // kind: 0 = desired state, 1 = signalling message, 2 = extra subscription.
+  struct Item {
+    int kind;
+    std::string topic;
+    std::string payload;
+  };
+  std::deque<Item> inbox;
 
   explicit Impl(ControlPlaneConfig c)
       : cfg(std::move(c)),
@@ -70,6 +76,7 @@ struct ControlPlane::Impl {
       cli.publish(prefix + "status", status_payload(true, unix_ms()).dump(), 1, true)->wait_for(5s);
       cli.subscribe(prefix + "state/desired", 1)->wait_for(5s);
       if (cfg.signal_in) cli.subscribe(prefix + "signal/in", 1)->wait_for(5s);
+      for (const auto& t : cfg.extra_subscriptions) cli.subscribe(t, 0)->wait_for(5s);
       spdlog::info("connected to {} as {}", cfg.broker_url, cfg.robot_id);
       was_connected = true;
       if (on_connected) on_connected();
@@ -90,11 +97,15 @@ ControlPlane::ControlPlane(ControlPlaneConfig cfg) : impl_(std::make_unique<Impl
   });
   impl_->cli.set_message_callback([this](mqtt::const_message_ptr msg) {
     int kind = -1;
-    if (msg->get_topic() == impl_->prefix + "state/desired") kind = 0;
-    else if (msg->get_topic() == impl_->prefix + "signal/in") kind = 1;
+    const std::string& topic = msg->get_topic();
+    if (topic == impl_->prefix + "state/desired") kind = 0;
+    else if (topic == impl_->prefix + "signal/in") kind = 1;
+    else
+      for (const auto& t : impl_->cfg.extra_subscriptions)
+        if (topic == t) kind = 2;
     if (kind < 0) return;
     std::lock_guard<std::mutex> lk(impl_->inbox_m);
-    impl_->inbox.emplace_back(kind, msg->to_string());
+    impl_->inbox.push_back({kind, topic, msg->to_string()});
   });
 }
 
@@ -109,20 +120,26 @@ void ControlPlane::set_on_signal(std::function<void(const std::string&)> cb) {
   impl_->on_signal = std::move(cb);
 }
 
+void ControlPlane::set_on_message(std::function<void(const std::string&, const std::string&)> cb) {
+  impl_->on_message = std::move(cb);
+}
+
 void ControlPlane::poll() {
   Impl& p = *impl_;
   const auto now = Clock::now();
 
-  std::deque<std::pair<int, std::string>> inbox;
+  std::deque<Impl::Item> inbox;
   {
     std::lock_guard<std::mutex> lk(p.inbox_m);
     inbox.swap(p.inbox);
   }
   for (const auto& item : inbox) {
-    if (item.first == 0) {
-      if (p.on_desired) p.on_desired(item.second);
-    } else if (p.on_signal) {
-      p.on_signal(item.second);
+    if (item.kind == 0) {
+      if (p.on_desired) p.on_desired(item.payload);
+    } else if (item.kind == 1) {
+      if (p.on_signal) p.on_signal(item.payload);
+    } else if (p.on_message) {
+      p.on_message(item.topic, item.payload);
     }
   }
 
@@ -162,6 +179,17 @@ bool ControlPlane::publish(const std::string& subtopic, const std::string& paylo
     return true;
   } catch (const mqtt::exception& e) {
     spdlog::warn("publish {} failed: {}", subtopic, e.what());
+    return false;
+  }
+}
+
+bool ControlPlane::publish_topic(const std::string& topic, const std::string& payload, int qos, bool retain) {
+  if (!impl_->cli.is_connected()) return false;
+  try {
+    impl_->cli.publish(topic, payload.data(), payload.size(), qos, retain);
+    return true;
+  } catch (const mqtt::exception& e) {
+    spdlog::warn("publish {} failed: {}", topic, e.what());
     return false;
   }
 }

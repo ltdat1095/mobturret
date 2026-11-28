@@ -24,6 +24,7 @@
 #include "mobturret/rtc_session.hpp"
 #include "mobturret/video.hpp"
 #include "mobturret/video_streamer.hpp"
+#include "mobturret/sim/arena_link.hpp"
 #include "mobturret/sim/sim_camera.hpp"
 #include "mobturret/sim/sim_turret.hpp"
 #include "mobturret/sim/world.hpp"
@@ -59,6 +60,14 @@ int main(int argc, char** argv) {
     std::cerr << e.what() << "\n";
     return 2;
   }
+  // Arena mode: the hull lives in arena_sim's world (sim/arena/*).
+  const bool arena = o.arena && o.rtc;
+  if (o.arena && !o.rtc) spdlog::warn("--arena needs --rtc (the drive comes from the data channel); ignored");
+  if (arena) {
+    cp_cfg.extra_subscriptions.push_back(mobturret::sim::kSimWorldTopic);
+    // Edge scoreboard (retained): health bars over the other tanks.
+    cp_cfg.extra_subscriptions.push_back(mobturret::sim::kArenaMatchTopic);
+  }
   if (!cp_cfg.cert_file.empty() && (!o.username.empty() || !o.password.empty()))
     spdlog::warn("client certificate given: MQTT_USERNAME / MQTT_PASSWORD are not sent");
 
@@ -78,6 +87,23 @@ int main(int argc, char** argv) {
         return control.publish(sub, payload, qos, retain);
       },
       steady_ms);
+
+  std::unique_ptr<mobturret::sim::ArenaLink> link;
+  if (arena) {
+    link = std::make_unique<mobturret::sim::ArenaLink>(
+        o.robot_id,
+        [&control](const std::string& topic, const std::string& payload, int qos, bool retain) {
+          return control.publish_topic(topic, payload, qos, retain);
+        },
+        [] { return mobturret::unix_ms(); });
+    control.set_on_message([&link](const std::string& topic, const std::string& payload) {
+      if (topic == mobturret::sim::kSimWorldTopic) {
+        if (!link->on_world(payload)) spdlog::debug("arena: undecodable world snapshot");
+      } else if (topic == mobturret::sim::kArenaMatchTopic) {
+        if (!link->on_match(payload)) spdlog::debug("arena: undecodable arena/match");
+      }
+    });
+  }
 
   control.set_on_connected([&robot] { robot.on_connected(); });
   control.set_on_desired([&robot](const std::string& p) { robot.on_desired(p); });
@@ -106,18 +132,25 @@ int main(int argc, char** argv) {
     // Video plane: offer a sendonly H.264 track; the streamer stays idle
     // until a viewer's track opens.
     if (o.video) {
-      // The turret camera: the 3D world seen from the current servo pose.
-      video_source = std::make_unique<mobturret::sim::SimCamera>(
-          world, [&turret] { return turret.read(); },
-          [&] {
-            mobturret::OverlayInfo h;
-            {
-              std::lock_guard<std::mutex> lk(hud_m);
-              h = hud;
-            }
-            h.muzzle_flash = steady_ms() < flash_until_ms.load();
-            return h;
-          });
+      // The turret camera: the 3D world seen from the current servo pose
+      // (arena mode: from this tank's hull pose in the arena snapshot).
+      auto hud_fn = [&] {
+        mobturret::OverlayInfo h;
+        {
+          std::lock_guard<std::mutex> lk(hud_m);
+          h = hud;
+        }
+        h.muzzle_flash = steady_ms() < flash_until_ms.load();
+        return h;
+      };
+      if (link) {
+        video_source = std::make_unique<mobturret::sim::SimCamera>(
+            [&link, id = o.robot_id] { return mobturret::sim::ArenaView{link->latest(), id, link->match()}; },
+            [&turret] { return turret.read(); }, hud_fn);
+      } else {
+        video_source =
+            std::make_unique<mobturret::sim::SimCamera>(world, [&turret] { return turret.read(); }, hud_fn);
+      }
       auto encoder = mobturret::make_h264_encoder(video_source->width(), video_source->height(), o.video_fps,
                                                   o.video_kbps);
       if (encoder) {
@@ -142,11 +175,16 @@ int main(int argc, char** argv) {
         },
         [] { return mobturret::unix_ms(); });
     control.set_on_signal([&bridge](const std::string& p) { bridge->on_signal(p); });
-    // Fired shot: muzzle flash on the video, and did the crosshair hit a target?
-    bridge->set_on_fire([&](bool fired) {
+    // Fired shot: muzzle flash on the video. Standalone: did the crosshair
+    // hit a target? Arena: arena_sim flies the dart and decides.
+    bridge->set_on_fire([&](bool fired, uint32_t shot_seq) {
       if (!fired) return;
       const int64_t now = steady_ms();
       flash_until_ms = now + 150;
+      if (link) {
+        if (!link->on_fired(shot_seq)) spdlog::warn("arena: fire shot_seq={} not sent (offline)", shot_seq);
+        return;
+      }
       const auto pose = turret.read();
       if (auto t = world.hit_test(pose.yaw_cdeg, pose.pitch_cdeg, now)) {
         world.mark_hit(*t, now);
@@ -155,6 +193,12 @@ int main(int argc, char** argv) {
         spdlog::info("shot missed");
       }
     });
+    if (link) {
+      bridge->set_pose_source([&link]() -> std::optional<mobturret::Pose> {
+        if (auto t = link->own()) return mobturret::Pose{t->x_m, t->z_m, t->heading_cdeg};
+        return std::nullopt;
+      });
+    }
     bridge->start();
     if (streamer) streamer->start();
   }
@@ -186,10 +230,19 @@ int main(int argc, char** argv) {
     if (!g_stop) spdlog::info("stdin closed; console disabled (robot keeps running)");
   }).detach();
 
+  if (link) spdlog::info("arena mode: {} + {} in, {} out", mobturret::sim::kSimWorldTopic, mobturret::sim::kArenaMatchTopic,
+                         mobturret::sim::sim_input_topic(o.robot_id));
+  // 10 ms in arena mode: sim/arena/{id}/input goes out at ~30 Hz.
+  const auto period = std::chrono::milliseconds(link ? 10 : 50);
   while (!g_stop) {
     control.poll();
     if (bridge) bridge->tick();
     robot.tick();
+    if (link) {
+      const auto d = bridge->applied_drive();
+      const auto r = turret.read();
+      link->tick(d.throttle, d.turn, r.yaw_cdeg, r.pitch_cdeg);
+    }
     if (streamer) {
       const auto snap = robot.snapshot();
       std::lock_guard<std::mutex> lk(hud_m);
@@ -197,8 +250,10 @@ int main(int argc, char** argv) {
       hud.armed = snap.armed;
       hud.ammo_left = snap.ammo_left;
       hud.has_lease = bridge && bridge->lease_valid();
+      hud.hp = snap.hp;
+      hud.match_phase = snap.match_phase;
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::this_thread::sleep_for(period);
   }
 
   spdlog::info("shutting down");

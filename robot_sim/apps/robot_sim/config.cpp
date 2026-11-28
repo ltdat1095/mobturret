@@ -49,6 +49,9 @@ void add_options(CLI::App& app, Options& o) {
       ->envname("VIDEO_FPS")->check(CLI::Range(1, 60))->capture_default_str();
   app.add_option("--video-kbps", o.video_kbps, "Video bitrate (kbit/s)")
       ->envname("VIDEO_KBPS")->check(CLI::Range(100, 20000))->capture_default_str();
+  app.add_option("--arena", o.arena,
+                 "With --rtc: join the simulated tank arena (arena_sim): drive, arena camera, sim/arena/* topics")
+      ->envname("ARENA_ENABLED")->capture_default_str();
 }
 
 bool is_tls_url(const std::string& url) { return starts_with(url, "ssl://") || starts_with(url, "mqtts://"); }

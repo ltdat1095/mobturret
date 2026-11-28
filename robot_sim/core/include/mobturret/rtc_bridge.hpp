@@ -1,7 +1,8 @@
 // RtcBridge wires the real-time plane into the robot (design.md §3.3-§3.4,
 // contracts/rtc/README.md): it verifies the controller lease, turns `aim`
-// rates into turret targets, executes `fire`, reports `status`, and drops the
-// robot to SAFE when the lease expires.
+// rates into turret targets and `throttle`/`turn` into the applied track
+// drive, executes `fire`, reports `status`, and drops the robot to SAFE when
+// the lease expires.
 //
 // The bridge owns no transport: signalling goes out through a callback
 // (the MQTT connection publishes it on turret/{id}/signal/out) and messages
@@ -13,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -34,6 +36,22 @@ struct RtcBridgeConfig {
   // from running away past a mechanical limit).
   int32_t max_lead_cdeg = 300;
   uint16_t shot_ms = 100;
+};
+
+// Track drive actually applied to the hull, normalised -1..1 (+throttle =
+// forward, +turn = right). Zero unless the lease is valid, `aim` is fresh
+// (dead-man) and Robot::drive_allowed() (MANUAL, no e-stop, match rules).
+struct Drive {
+  double throttle = 0;
+  double turn = 0;
+  bool operator==(const Drive& o) const { return throttle == o.throttle && turn == o.turn; }
+};
+
+// Hull pose in the arena frame (contracts/arena/common.schema.json#pose).
+struct Pose {
+  double x_m = 0;
+  double z_m = 0;
+  int32_t heading_cdeg = 0;
 };
 
 class RtcBridge {
@@ -63,16 +81,25 @@ class RtcBridge {
   std::string describe() const;
 
   // Called on the main loop after every `fire` request was executed
-  // (fired = true when a shot actually went out). The sim uses it for the
-  // muzzle flash and hit detection in the 3D world.
-  void set_on_fire(std::function<void(bool fired)> cb) { on_fire_ = std::move(cb); }
+  // (fired = true when a shot actually went out; shot_seq = the evt/fire
+  // shot_seq). The sim uses it for the muzzle flash, hit detection in the
+  // standalone yard, and sim/arena/{id}/fire in arena mode.
+  void set_on_fire(std::function<void(bool fired, uint32_t shot_seq)> cb) { on_fire_ = std::move(cb); }
+
+  // The drive applied after the last tick(); thread-safe.
+  Drive applied_drive() const;
+
+  // Where the hull is, when known (arena mode); adds `pose` to `status`.
+  // Called on the main loop.
+  void set_pose_source(std::function<std::optional<Pose>()> src) { pose_src_ = std::move(src); }
 
  private:
   void handle(const std::string& channel, const std::string& payload);
   void handle_lease(const std::string& token);
-  void handle_aim(int64_t seq, double yaw, double pitch);
+  void handle_aim(int64_t seq, double yaw, double pitch, double throttle, double turn);
   void handle_fire(int64_t seq);
   void apply_aim(int64_t now);
+  void apply_drive(int64_t now);
   void send_status(int64_t now);
   void send(const std::string& channel, const std::string& json);
 
@@ -83,7 +110,8 @@ class RtcBridge {
   Publish publish_;
   Clock now_ms_;
   RtcBridgeConfig cfg_;
-  std::function<void(bool)> on_fire_;
+  std::function<void(bool, uint32_t)> on_fire_;
+  std::function<std::optional<Pose>()> pose_src_;
 
   std::mutex inbox_m_;
   std::deque<std::pair<std::string, std::string>> inbox_;
@@ -98,10 +126,14 @@ class RtcBridge {
   int64_t aim_seq_ = 0;
   int64_t last_aim_ms_ = 0;
   double yaw_rate_ = 0, pitch_rate_ = 0;
+  double throttle_ = 0, turn_ = 0;  // last accepted aim (requested, not yet gated)
   bool have_goal_ = false;
   double yaw_goal_ = 0, pitch_goal_ = 0;
   int64_t last_tick_ms_ = 0;
   int64_t last_status_ms_ = 0;
+
+  mutable std::mutex drive_m_;
+  Drive applied_;
 };
 
 }  // namespace mobturret

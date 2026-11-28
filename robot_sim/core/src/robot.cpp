@@ -108,7 +108,15 @@ Robot::Snapshot Robot::snapshot() {
           rules_.ammo_left(),
           rules_.cooldown_remaining_ms(now_ms_()),
           reading_.yaw_cdeg,
-          reading_.pitch_cdeg};
+          reading_.pitch_cdeg,
+          rules_.hp(),
+          rules_.match_phase(),
+          rules_.drive_allowed()};
+}
+
+bool Robot::drive_allowed() {
+  std::lock_guard<std::mutex> lk(m_);
+  return rules_.drive_allowed();
 }
 
 void Robot::set_lease_gate(std::function<bool()> gate) {
@@ -196,6 +204,8 @@ std::string Robot::describe() {
                   " mode=" + to_string(rules_.mode()) + " armed=" + (rules_.armed() ? "true" : "false") +
                   (rules_.estopped() ? " ESTOP" : "") + " ammo=" +
                   (rules_.ammo_left() ? std::to_string(*rules_.ammo_left()) : "unlimited") +
+                  (rules_.hp() ? " hp=" + std::to_string(*rules_.hp()) : std::string()) +
+                  (rules_.match_phase() ? " phase=" + *rules_.match_phase() : std::string()) +
                   " yaw=" + std::to_string(r.yaw_cdeg) + " pitch=" + std::to_string(r.pitch_cdeg) +
                   " batt=" + std::to_string(r.batt_mv) + "mV temp=" + std::to_string(r.temp_c) +
                   "C fault_flags=" + std::to_string(r.fault_flags) +

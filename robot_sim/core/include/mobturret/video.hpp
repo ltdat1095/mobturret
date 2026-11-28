@@ -39,6 +39,8 @@ struct OverlayInfo {
   std::optional<uint32_t> ammo_left;  // nullopt = unlimited
   bool has_lease = false;
   bool muzzle_flash = false;   // draw a flash this frame (just fired)
+  std::optional<uint32_t> hp;               // rules.hp (arena); nullopt = not shown
+  std::optional<std::string> match_phase;   // rules.match_phase (arena); nullopt = not shown
 };
 
 // Produces frames on demand. render() is called from the video thread at

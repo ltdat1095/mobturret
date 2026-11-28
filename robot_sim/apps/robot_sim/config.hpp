@@ -22,6 +22,8 @@ struct Options {
   bool video = true;                      // --video
   int video_fps = 30;
   int video_kbps = 1500;
+  // Simulated tank arena (needs --rtc): sim/arena/world in, input/fire out.
+  bool arena = false;                     // --arena
   double telemetry_hz = 2.0;
   int32_t slew = 3000;
   int ammo = 12;

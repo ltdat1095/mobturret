@@ -4,8 +4,11 @@ Signaling type `relay` (contracts/rtc/README.md): hello → robot offer →
 answer; lease first on `fire`; aim at 20 Hz on `control`; fire → fire_result;
 renew via POST /lease; stop renewing → robot drops to SAFE. Video: the
 offer carries a sendonly H.264 track; >= 20 frames must decode (640x360).
+Tank drive: every aim carries `throttle` / `turn`; with `arena` (robot_sim
+--arena + arena_sim running) `status.pose` must be present and move while
+driving forward.
 
-Usage: python client.py <api> <email> <password> <claim_qr_json>
+Usage: python client.py <api> <email> <password> <claim_qr_json> [arena]
 """
 import asyncio
 import json
@@ -18,6 +21,7 @@ from aiortc.sdp import candidate_from_sdp
 
 API, EMAIL, PW, CLAIM = sys.argv[1], sys.argv[2], sys.argv[3], json.loads(sys.argv[4])
 RID = CLAIM["robot_id"]
+ARENA = len(sys.argv) > 5 and sys.argv[5] == "arena"
 H = {}
 PASS = FAIL = 0
 
@@ -138,15 +142,41 @@ async def main():
         return st[-1] if st else None
 
     seq = 0
-    y0 = status()["yaw_cdeg"]
-    ok(status()["controller"].startswith("user:") and status()["lease_exp_ms"] > 0, "status shows our lease")
+    st0 = status()
+    y0 = st0["yaw_cdeg"]
+    ok(st0["controller"].startswith("user:") and st0["lease_exp_ms"] > 0, "status shows our lease")
+    # Optional arena fields: well-typed when present (absent in standalone).
+    ok(("hp" not in st0 or st0["hp"] is None or (isinstance(st0["hp"], int) and st0["hp"] >= 0))
+       and st0.get("match_phase") in (None, "LOBBY", "READY_CHECK", "COUNTDOWN", "LIVE", "PAUSED", "ENDED"),
+       f"status hp / match_phase well-formed (hp={st0.get('hp')}, match_phase={st0.get('match_phase')})")
+    if ARENA:
+        t_p = time.time()
+        while time.time() - t_p < 5 and "pose" not in (status() or {}):
+            await asyncio.sleep(0.1)
+        ok("pose" in status(), f"arena: status carries pose {status().get('pose')}")
+    p0 = (status() or {}).get("pose")
+    # Turret full right + tracks full forward for 1.5 s.
     for _ in range(30):
         seq += 1
         chans["control"].send(json.dumps({"v": 1, "type": "aim", "seq": seq, "ts_ms": int(time.time()*1000),
-                                          "yaw": 1.0, "pitch": 0.0}))
+                                          "yaw": 1.0, "pitch": 0.0, "throttle": 1.0, "turn": 0.0}))
         await asyncio.sleep(0.05)
     y1 = status()["yaw_cdeg"]
     ok(y1 - y0 > 2500, f"aim yaw=+1 for 1.5 s moved {y1 - y0} cdeg (cap 3000/s)")
+    if ARENA:
+        # The arena checks take ~1.5 s more than the 5 s test lease allows: renew once.
+        g0 = call("POST", f"/turrets/{RID}/lease", {"session_id": s["session_id"]}, 200).json()
+        chans["fire"].send(json.dumps({"v": 1, "type": "lease", "lease": g0["lease"]}))
+        await asyncio.sleep(0.3)
+        p1 = status().get("pose")
+        moved = ((p1["x_m"] - p0["x_m"]) ** 2 + (p1["z_m"] - p0["z_m"]) ** 2) ** 0.5 if p0 and p1 else 0
+        ok(moved > 0.3, f"arena: throttle=+1 for 1.5 s moved the hull {moved:.2f} m ({p0} -> {p1})")
+        await asyncio.sleep(0.6)  # dead-man: hull stops
+        p2 = status().get("pose")
+        await asyncio.sleep(0.5)
+        p3 = status().get("pose")
+        still = p2 and p3 and abs(p3["x_m"] - p2["x_m"]) + abs(p3["z_m"] - p2["z_m"]) < 0.02
+        ok(bool(still), f"arena: dead-man → hull holds ({p2} -> {p3})")
     n_status = len([m for m in inbox["control"] if m["type"] == "status"])
     ok(n_status >= 15, f"status messages received: {n_status}")
 

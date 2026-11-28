@@ -6,12 +6,15 @@
 // - reconnects from poll(); clean shutdown publishes OFFLINE itself
 //
 // Only these topics are used: subscribe state/desired; publish
-// state/reported, telemetry, status, evt/*.
+// state/reported, telemetry, status, evt/*. Extra subscriptions (absolute
+// topics, e.g. the simulated arena's sim/arena/world) and publish_topic()
+// are opt-in for the integrator.
 #pragma once
 
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace mobturret {
 
@@ -28,6 +31,9 @@ struct ControlPlaneConfig {
   // Subscribe to turret/{id}/signal/in (the WebRTC signalling channel of
   // the real-time plane, design.md §3.4). Off unless the RTC session is on.
   bool signal_in = false;
+  // Extra absolute topics to subscribe on every connect (QoS 0); messages
+  // go to set_on_message(). Empty = none.
+  std::vector<std::string> extra_subscriptions;
 };
 
 class ControlPlane {
@@ -43,6 +49,10 @@ class ControlPlane {
   // Signalling messages from the app (turret/{id}/signal/in). Only delivered
   // when ControlPlaneConfig::signal_in is set.
   void set_on_signal(std::function<void(const std::string& payload)> cb);
+  // Messages on ControlPlaneConfig::extra_subscriptions (exact topics; no
+  // wildcards). Like the others: queued by the paho callback, delivered in
+  // poll().
+  void set_on_message(std::function<void(const std::string& topic, const std::string& payload)> cb);
 
   // Drive (re)connection. Call periodically from one thread.
   void poll();
@@ -54,6 +64,8 @@ class ControlPlane {
 
   // Publish under turret/{id}/<subtopic>. False if not connected.
   bool publish(const std::string& subtopic, const std::string& payload, int qos, bool retain);
+  // Publish under an absolute topic (e.g. sim/arena/{id}/input). False if not connected.
+  bool publish_topic(const std::string& topic, const std::string& payload, int qos, bool retain);
 
   bool connected() const;
 

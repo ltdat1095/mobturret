@@ -31,4 +31,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         avahi-daemon avahi-utils dbus libnss-mdns \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/build/release/apps/robot_sim/robot_sim /usr/local/bin/robot_sim
+# Simulated arena + referee (docker run --entrypoint arena_sim ...).
+COPY --from=build /src/build/release/apps/arena_sim/arena_sim /usr/local/bin/arena_sim
 ENTRYPOINT ["robot_sim"]

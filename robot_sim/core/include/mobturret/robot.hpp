@@ -60,8 +60,17 @@ class Robot {
     uint32_t cooldown_remaining_ms;
     int16_t yaw_cdeg;
     int16_t pitch_cdeg;
+    std::optional<uint32_t> hp;               // rules.hp; nullopt = null / absent
+    std::optional<std::string> match_phase;   // rules.match_phase; nullopt = standalone
+    bool drive_allowed = false;               // see drive_allowed()
   };
   Snapshot snapshot();
+
+  // Track drive gate (tank hull): lease, MANUAL, no e-stop, and the match
+  // rules (hp > 0, match_phase absent or LIVE). The drive itself does not go
+  // through the TurretBackend: the bridge applies it (sim: arena_sim
+  // integrates it; real robot: the track controller).
+  bool drive_allowed();
 
   // Call periodically (e.g. every 50 ms): fault alerts, telemetry, 1 Hz reported.
   void tick();
