@@ -45,6 +45,24 @@ class Robot {
   bool target(int16_t yaw_cdeg, int16_t pitch_cdeg);  // false = ignored (mode / e-stop)
   void estop();
 
+  // The controller lease gate (design.md §3.3). While a gate is set, fire
+  // and target are refused with NO_LEASE unless it returns true.
+  void set_lease_gate(std::function<bool()> gate);
+
+  // Lease lost or expired: drop to SAFE and disarm (ARENA.md §5).
+  void force_safe(const std::string& why);
+
+  // Live state for the real-time plane's `status` message.
+  struct Snapshot {
+    Mode mode;
+    bool armed;
+    std::optional<uint32_t> ammo_left;
+    uint32_t cooldown_remaining_ms;
+    int16_t yaw_cdeg;
+    int16_t pitch_cdeg;
+  };
+  Snapshot snapshot();
+
   // Call periodically (e.g. every 50 ms): fault alerts, telemetry, 1 Hz reported.
   void tick();
 

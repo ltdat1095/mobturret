@@ -17,6 +17,7 @@ void RuleEnforcer::apply(const Desired& d) {
 }
 
 std::optional<RefuseReason> RuleEnforcer::check_fire(int64_t now_ms) const {
+  if (!lease_ok()) return RefuseReason::NO_LEASE;
   if (estopped_) return RefuseReason::ESTOP;
   if (mode_ != Mode::MANUAL) return RefuseReason::MODE;
   if (!armed_) return RefuseReason::NOT_ARMED;

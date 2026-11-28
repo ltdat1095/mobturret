@@ -27,7 +27,24 @@ For the system picture see [`../CLAUDE.md`](../CLAUDE.md) and
   Phase 1 uses `state/desired` (subscribe) and `state/reported`,
   `telemetry`, `status`, `evt/fire`, `evt/alert` (publish). Nothing
   else — the broker ACL allows nothing else.
-- Phase 3: WebRTC peer + controller lease (`design.md` §3.3–3.4).
+- Phase 3: WebRTC peer + controller lease (`design.md` §3.3–3.4) —
+  **built** (`--rtc true --lease-pubkey <server ES256 public PEM>`):
+  `core/rtc_session` (libdatachannel, robot offers after `hello`, creates
+  `control` + `fire`), `core/rtc_bridge` (lease on `fire` → `lease_ack`,
+  `aim` rates with seq + 300 ms dead-man → targets at ≤ 3000 cdeg/s,
+  `fire` → `fire_result` + `evt/fire`, `status` at 10 Hz, wall-clock
+  lease expiry → SAFE; data-channel messages are queued and handled on
+  the main loop), `core/lease_verifier` (ES256). Video: a
+  sendonly H.264 track in every offer (`core/h264_encoder` = libx264
+  Constrained Baseline, behind `MOBTURRET_ENABLE_VIDEO`;
+  `core/video_streamer` pumps `VideoSource` → encoder → track at
+  `--video-fps`, idle without a viewer; `--video` / `VIDEO_ENABLED`,
+  `--video-kbps`; test pattern until `sim::SimCamera`). Contract:
+  `../contracts/rtc/README.md`. Tests: `tests/test_rtc_bridge.cpp`;
+  e2e: `e2e/rtc/run.sh` (isolated stack on ports 18830 / 18181 / 18088,
+  overridable via `MQ_PORT` / `DDB_PORT` / `API_PORT`, + aiortc client that
+  also decodes >= 20 video frames; needs the `robot_sim-dev` image and a
+  build in the `BUILD_VOLUME` volume, default `mt-build-video`).
 - Phase 6: arena edge broker, multiple instances (`ARENA.md`).
 
 Server and app must **not** be able to tell `robot_sim` from a real

@@ -22,6 +22,7 @@ struct ControlPlane::Impl {
   mqtt::async_client cli;
   std::function<void()> on_connected;
   std::function<void(const std::string&)> on_desired;
+  std::function<void(const std::string&)> on_signal;
   std::atomic<int> drop_request{-1};
   Clock::time_point next_attempt{};
   bool was_connected = false;
@@ -30,7 +31,8 @@ struct ControlPlane::Impl {
   // own mutex there while the handler may wait for a lock whose holder
   // is publishing (and so waiting for paho's mutex).
   std::mutex inbox_m;
-  std::deque<std::string> inbox;
+  // kind: 0 = desired state, 1 = signalling message.
+  std::deque<std::pair<int, std::string>> inbox;
 
   explicit Impl(ControlPlaneConfig c)
       : cfg(std::move(c)),
@@ -67,6 +69,7 @@ struct ControlPlane::Impl {
       cli.connect(connect_options())->wait();
       cli.publish(prefix + "status", status_payload(true, unix_ms()).dump(), 1, true)->wait_for(5s);
       cli.subscribe(prefix + "state/desired", 1)->wait_for(5s);
+      if (cfg.signal_in) cli.subscribe(prefix + "signal/in", 1)->wait_for(5s);
       spdlog::info("connected to {} as {}", cfg.broker_url, cfg.robot_id);
       was_connected = true;
       if (on_connected) on_connected();
@@ -86,9 +89,12 @@ ControlPlane::ControlPlane(ControlPlaneConfig cfg) : impl_(std::make_unique<Impl
     spdlog::warn("MQTT connection lost{}{}", cause.empty() ? "" : ": ", cause);
   });
   impl_->cli.set_message_callback([this](mqtt::const_message_ptr msg) {
-    if (msg->get_topic() != impl_->prefix + "state/desired") return;
+    int kind = -1;
+    if (msg->get_topic() == impl_->prefix + "state/desired") kind = 0;
+    else if (msg->get_topic() == impl_->prefix + "signal/in") kind = 1;
+    if (kind < 0) return;
     std::lock_guard<std::mutex> lk(impl_->inbox_m);
-    impl_->inbox.push_back(msg->to_string());
+    impl_->inbox.emplace_back(kind, msg->to_string());
   });
 }
 
@@ -99,17 +105,26 @@ void ControlPlane::set_on_desired(std::function<void(const std::string&)> cb) {
   impl_->on_desired = std::move(cb);
 }
 
+void ControlPlane::set_on_signal(std::function<void(const std::string&)> cb) {
+  impl_->on_signal = std::move(cb);
+}
+
 void ControlPlane::poll() {
   Impl& p = *impl_;
   const auto now = Clock::now();
 
-  std::deque<std::string> inbox;
+  std::deque<std::pair<int, std::string>> inbox;
   {
     std::lock_guard<std::mutex> lk(p.inbox_m);
     inbox.swap(p.inbox);
   }
-  for (const auto& payload : inbox)
-    if (p.on_desired) p.on_desired(payload);
+  for (const auto& item : inbox) {
+    if (item.first == 0) {
+      if (p.on_desired) p.on_desired(item.second);
+    } else if (p.on_signal) {
+      p.on_signal(item.second);
+    }
+  }
 
   const int drop = p.drop_request.exchange(-1);
   if (drop >= 0) {

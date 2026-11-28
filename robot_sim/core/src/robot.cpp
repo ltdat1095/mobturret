@@ -100,6 +100,30 @@ bool Robot::target(int16_t yaw_cdeg, int16_t pitch_cdeg) {
   return true;
 }
 
+Robot::Snapshot Robot::snapshot() {
+  std::lock_guard<std::mutex> lk(m_);
+  reading_ = backend_.read();
+  return {rules_.mode(),
+          rules_.armed(),
+          rules_.ammo_left(),
+          rules_.cooldown_remaining_ms(now_ms_()),
+          reading_.yaw_cdeg,
+          reading_.pitch_cdeg};
+}
+
+void Robot::set_lease_gate(std::function<bool()> gate) {
+  std::lock_guard<std::mutex> lk(m_);
+  rules_.set_lease_gate(std::move(gate));
+}
+
+void Robot::force_safe(const std::string& why) {
+  std::lock_guard<std::mutex> lk(m_);
+  rules_.force_safe();
+  backend_.set_mode(rules_.mode());
+  spdlog::warn("SAFE forced: {}", why);
+  publish_reported_locked(true);
+}
+
 void Robot::estop() {
   std::lock_guard<std::mutex> lk(m_);
   rules_.estop();

@@ -25,6 +25,9 @@ struct ControlPlaneConfig {
   std::string key_file;
   int keepalive_s = 30;    // AWS IoT Core minimum (it treats 1..29 as 30)
   int retry_s = 2;
+  // Subscribe to turret/{id}/signal/in (the WebRTC signalling channel of
+  // the real-time plane, design.md §3.4). Off unless the RTC session is on.
+  bool signal_in = false;
 };
 
 class ControlPlane {
@@ -37,6 +40,9 @@ class ControlPlane {
   // Set before the first poll(). Both run inside poll(), on its thread.
   void set_on_connected(std::function<void()> cb);
   void set_on_desired(std::function<void(const std::string& payload)> cb);
+  // Signalling messages from the app (turret/{id}/signal/in). Only delivered
+  // when ControlPlaneConfig::signal_in is set.
+  void set_on_signal(std::function<void(const std::string& payload)> cb);
 
   // Drive (re)connection. Call periodically from one thread.
   void poll();
