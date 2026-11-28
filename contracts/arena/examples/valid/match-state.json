@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "ts_ms": 1795737600500,
+  "room_id": "0b0e7a52-3f0c-4c8e-9d2a-7f1f6c1d2e3f",
+  "phase": "LIVE",
+  "ends_at_ms": 1795737780500,
+  "players": [
+    {
+      "robot_id": "3f2b8c1e-9a4d-4c6b-8e2f-1a2b3c4d5e6f",
+      "name": "p1",
+      "colour": "#e53935",
+      "hp": 2,
+      "hp_max": 3,
+      "alive": true,
+      "score": 1
+    },
+    {
+      "robot_id": "9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d",
+      "name": "p2",
+      "colour": "#1e88e5",
+      "hp": 0,
+      "hp_max": 3,
+      "alive": false,
+      "score": 0
+    }
+  ]
+}

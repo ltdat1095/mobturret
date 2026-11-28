@@ -373,6 +373,124 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /rooms:
+    get:
+      summary: Arena rooms (Phase 6 draft — served by the edge game service)
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Room" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      summary: Create a room; the caller is the host (not yet a player)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 40 }
+                max_players: { type: integer, minimum: 2, maximum: 4, default: 4 }
+                hp_start: { type: integer, minimum: 1, maximum: 10, default: 3 }
+                ammo_start: { type: integer, minimum: 1, maximum: 100, default: 20 }
+                duration_s: { type: integer, minimum: 30, maximum: 1800, default: 180 }
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Room" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /rooms/{room_id}:
+    parameters:
+      - $ref: "#/components/parameters/RoomId"
+    get:
+      summary: One room (poll ~1 s for live state)
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Room" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /rooms/{room_id}/join:
+    parameters:
+      - $ref: "#/components/parameters/RoomId"
+    post:
+      summary: Join with one of the caller's robots (LOBBY only)
+      description: |
+        The robot must be owned by the caller and ONLINE. One robot per
+        player, one room per robot. 409 ROOM_FULL / ROOM_NOT_JOINABLE /
+        ROBOT_BUSY / ROBOT_OFFLINE.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [robot_id]
+              properties:
+                robot_id: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "200":
+          description: Joined
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Room" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /rooms/{room_id}/leave:
+    parameters:
+      - $ref: "#/components/parameters/RoomId"
+    post:
+      summary: Leave the room (in LIVE this forfeits — the robot is out)
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "200":
+          description: Left
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Room" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /rooms/{room_id}/start:
+    parameters:
+      - $ref: "#/components/parameters/RoomId"
+    post:
+      summary: Host starts the match (≥ 2 players) → COUNTDOWN 3 s → LIVE
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "200":
+          description: Countdown started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Room" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -389,6 +507,12 @@ components:
         A value that is not a UUID is treated like an unknown robot:
         404 NOT_FOUND, never 400.
       schema: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
+
+    RoomId:
+      name: room_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
 
   responses:
     BadRequest:
@@ -408,9 +532,10 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     Conflict:
       description: >-
-        Real-time session refused: ROBOT_OFFLINE (no ONLINE status) or
-        LEASE_HELD (another controller holds a valid lease, or the
-        caller's lease was revoked)
+        Refused: ROBOT_OFFLINE (no ONLINE status), LEASE_HELD (another
+        controller holds a valid lease, or the caller's lease was revoked);
+        rooms: ROOM_FULL, ROOM_NOT_JOINABLE (not LOBBY), ROBOT_BUSY (robot
+        already in a room), NOT_HOST, NOT_ENOUGH_PLAYERS
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -491,6 +616,44 @@ components:
           description: Absent until the robot has reported once
           $ref: "../mqtt/state-reported.schema.json"
         last_telemetry: { $ref: "../mqtt/telemetry.schema.json" }
+
+    Room:
+      type: object
+      additionalProperties: false
+      required: [room_id, name, host_user_id, phase, max_players, hp_start, ammo_start, duration_s, players]
+      description: |
+        Phase 6 draft (ARENA.md). Match lifecycle LOBBY → COUNTDOWN (3 s) →
+        LIVE → ENDED. LIVE ends when one player is left alive or at
+        `ends_at_ms`; the winner has the most hp, then the most score.
+        During COUNTDOWN / LIVE each robot's desired `rules` carry
+        match_phase / hp / ammo_left; a robot at hp 0 is out (disarmed).
+      properties:
+        room_id: { type: string, format: uuid }
+        name: { type: string }
+        host_user_id: { type: string, format: uuid }
+        phase: { $ref: "../arena/common.schema.json#/$defs/match_phase" }
+        max_players: { type: integer, minimum: 2, maximum: 4 }
+        hp_start: { type: integer, minimum: 1 }
+        ammo_start: { type: integer, minimum: 1 }
+        duration_s: { type: integer, minimum: 1 }
+        starts_at_ms: { description: "LIVE begins (set at start)", $ref: "../mqtt/common.schema.json#/$defs/ts_ms" }
+        ends_at_ms: { description: "LIVE ends at the latest", $ref: "../mqtt/common.schema.json#/$defs/ts_ms" }
+        winner_user_id: { type: [string, "null"], format: uuid }
+        players:
+          type: array
+          maxItems: 4
+          items:
+            type: object
+            additionalProperties: false
+            required: [user_id, robot_id, hp, score, alive]
+            properties:
+              user_id: { type: string, format: uuid }
+              email: { type: string }
+              robot_id: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
+              colour: { type: string, pattern: "^#[0-9a-f]{6}$" }
+              hp: { type: integer, minimum: 0 }
+              score: { type: integer, minimum: 0, description: "Hits landed" }
+              alive: { type: boolean }
 
     Lease:
       type: object
@@ -588,6 +751,6 @@ components:
           required: [code, message, request_id]
           properties:
             code:
-              enum: [VALIDATION_FAILED, UNAUTHORIZED, NOT_FOUND, EMAIL_TAKEN, INVALID_CLAIM, ALREADY_CLAIMED, ROBOT_OFFLINE, LEASE_HELD, INTERNAL]
+              enum: [VALIDATION_FAILED, UNAUTHORIZED, NOT_FOUND, EMAIL_TAKEN, INVALID_CLAIM, ALREADY_CLAIMED, ROBOT_OFFLINE, LEASE_HELD, ROOM_FULL, ROOM_NOT_JOINABLE, ROBOT_BUSY, NOT_HOST, NOT_ENOUGH_PLAYERS, INTERNAL]
             message: { type: string }
             request_id: { type: string, format: uuid }

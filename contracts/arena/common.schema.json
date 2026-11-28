@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/arena/common.schema.json",
+  "title": "Arena shared definitions",
+  "$defs": {
+    "pose": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "x_m",
+        "z_m",
+        "heading_cdeg"
+      ],
+      "properties": {
+        "x_m": {
+          "description": "Metres in the arena frame: x = east, z = north, origin = arena centre.",
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "z_m": {
+          "description": "Metres in the arena frame: x = east, z = north, origin = arena centre.",
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "heading_cdeg": {
+          "description": "Hull heading, centi-degrees, -18000..18000. 0 = +z (north), + = clockwise seen from above (turning right).",
+          "type": "integer",
+          "minimum": -18000,
+          "maximum": 18000
+        }
+      }
+    },
+    "heading_cdeg": {
+      "description": "Hull heading, centi-degrees, -18000..18000. 0 = +z (north), + = clockwise seen from above (turning right).",
+      "type": "integer",
+      "minimum": -18000,
+      "maximum": 18000
+    },
+    "metres": {
+      "description": "Metres in the arena frame: x = east, z = north, origin = arena centre.",
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100
+    },
+    "match_phase": {
+      "enum": [
+        "LOBBY",
+        "COUNTDOWN",
+        "LIVE",
+        "ENDED"
+      ]
+    }
+  }
+}

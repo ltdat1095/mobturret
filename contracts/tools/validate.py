@@ -21,7 +21,7 @@ from referencing import Registry, Resource
 
 
 def main(root: pathlib.Path) -> int:
-    folders = ("mqtt", "rtc")
+    folders = ("mqtt", "rtc", "arena")
     schemas = {
         (f, p.name): json.loads(p.read_text(encoding="utf-8"))
         for f in folders

@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "ts_ms": 1,
+  "room_id": null,
+  "phase": "LIVE",
+  "players": [
+    {
+      "robot_id": "3f2b8c1e-9a4d-4c6b-8e2f-1a2b3c4d5e6f",
+      "hp": -1,
+      "hp_max": 3,
+      "alive": true,
+      "score": 0
+    }
+  ]
+}

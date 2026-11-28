@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/arena/match-state.schema.json",
+  "title": "arena/match (edge game service → robots, spectators)",
+  "description": "Live scoreboard of the match running in the arena, so robots (HUD, health bars over the other tanks) and spectators see every player's hp without polling REST. QoS 1, RETAINED; published on every change and at 1 Hz while COUNTDOWN / LIVE. When no match is running the edge publishes an empty `players` list with room_id null. Robots must not enforce anything from it: their own `rules` in state/desired stay authoritative.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "ts_ms",
+    "room_id",
+    "phase",
+    "players"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../mqtt/common.schema.json#/$defs/schema_v"
+    },
+    "ts_ms": {
+      "$ref": "../mqtt/common.schema.json#/$defs/ts_ms"
+    },
+    "room_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "phase": {
+      "enum": [
+        null,
+        "LOBBY",
+        "COUNTDOWN",
+        "LIVE",
+        "ENDED"
+      ]
+    },
+    "ends_at_ms": {
+      "$ref": "../mqtt/common.schema.json#/$defs/ts_ms"
+    },
+    "players": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "robot_id",
+          "hp",
+          "hp_max",
+          "alive",
+          "score"
+        ],
+        "properties": {
+          "robot_id": {
+            "$ref": "../mqtt/common.schema.json#/$defs/robot_id"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "colour": {
+            "type": "string",
+            "pattern": "^#[0-9a-f]{6}$"
+          },
+          "hp": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hp_max": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "alive": {
+            "type": "boolean"
+          },
+          "score": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  }
+}
