@@ -11,6 +11,7 @@ side tests against these files; none of them redefines the shapes.
 | `mqtt/examples/valid/` | Payloads that **must** pass — use them as test fixtures |
 | `mqtt/examples/invalid/` | Payloads that **must** fail — each pins one rule |
 | `http/openapi.yaml` | OpenAPI 3.1 for the M2/M3 REST API; robot state shapes `$ref` the MQTT schemas |
+| `rtc/` | **Phase 3 draft:** WebRTC signaling + data-channel messages (`control`, `fire`) — see [`rtc/README.md`](rtc/README.md) |
 | `tools/validate.py` | Checks all of the above |
 
 Topic semantics (who publishes, QoS, retained) live in
@@ -42,8 +43,9 @@ Topic semantics (who publishes, QoS, retained) live in
   The REST `PATCH /turrets/{id}/desired` is a merge on the server
   side; what goes on the wire is always complete.
 - **No fire / target on the control plane.** There is deliberately no
-  schema for them; `invalid/state-desired.fire-command.json` keeps it
-  that way (`design.md` §3.1).
+  MQTT schema for them; `invalid/state-desired.fire-command.json` keeps
+  it that way (`design.md` §3.1). Fire exists only on the WebRTC `fire`
+  data channel (`rtc/dc-fire.schema.json`), and carries no target.
 - **`rules.ammo_left` is a refill.** The robot sets its magazine to
   that value only when it differs from the previously applied
   desired document. Republishing the same value (retained
