@@ -1,6 +1,15 @@
 # System Architecture Design Document: MobTurret
 
-This document details the system architecture, component communication, data models, and network protocols for **MobTurret** — an intelligent, dual-core serverless IoT Nerf Turret system.
+This document details the system architecture, component communication, data models, and network protocols for **MobTurret** — a robot-tank PvP game: drivable foam-dart tanks on a dual-core SoC, controlled from a mobile app, refereed by an edge arena server.
+
+> **Direction 2026-11-28.** The arena game (`ARENA.md`) is the product;
+> robots are **tanks** (differential/track drive + yaw/pitch turret),
+> not fixed turrets. The real-time `aim` message carries `throttle` /
+> `turn` besides the turret rates (`contracts/rtc/`). Standalone human
+> detection and alert clips (§2.1.1, §4.2) are secondary features; human
+> detection remains as the arena safety interlock. In simulation,
+> `arena_sim` (robot_sim repo) is the shared world and the stand-in for
+> the referee cameras (`contracts/arena/`).
 
 > **Revision 2026-11-27.** Robot ↔ server ↔ client communication was
 > redesigned: robot uses MQTT from Phase 1 with desired/reported state

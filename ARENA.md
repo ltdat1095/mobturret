@@ -1,10 +1,11 @@
 # ARENA.md — Multi-robot PvP arena design
 
-**Status: design only (Phase 6).** Nothing here is implemented yet.
-The reason this document exists *now* is that several Phase 1–3
-decisions (robot transport, control authority, JWT algorithm,
-real-time stack) must already be compatible with the arena, so we
-don't rewrite the robot and the app later.
+**Status: the product's core.** Being built in simulation first
+(2026-11-28): `arena_sim` = shared world + stand-in referee,
+`robot_sim --arena` = tanks, `server/internal/game` = rooms / HP /
+score, app Play screens. Contracts: `contracts/arena/` (sim world,
+referee hits) and `/rooms` in `contracts/http/openapi.yaml`. Real
+hardware (track motors, referee cameras) follows.
 
 Companion docs: [`design.md`](./design.md) (system architecture —
 §3 is the shared communication model this file builds on),
@@ -16,7 +17,8 @@ Companion docs: [`design.md`](./design.md) (system architecture —
 
 | Requirement | Decision |
 |---|---|
-| Game type | **PvP** — MobTurret robots shoot each other |
+| Game type | **PvP** — MobTurret **tanks** (track drive + yaw/pitch turret) shoot each other |
+| Driving | App: left stick = throttle/turn, right stick = turret; `aim` message on the `control` channel, one dead-man for both |
 | Match size | **2–4 robots** |
 | Who controls a robot | **Hybrid** — a human player (app) *or* the robot's own AI; can switch mid-match |
 | Topology | Robots + edge server on the **same LAN** at the arena |
@@ -25,6 +27,22 @@ Companion docs: [`design.md`](./design.md) (system architecture —
 | Hit detection | **Referee camera system** — fixed cameras, CV on the edge server |
 
 ---
+
+### Simulation (before hardware)
+
+```
+robot_sim A ─┐  sim/arena/{id}/input (applied drive + turret), /fire   ┌─ arena_sim: hull physics, collisions,
+robot_sim B ─┼──────────────────────────────────────────────────────▶ │  darts, hit detection (stand-in for the
+             │ ◀────────────── sim/arena/world @ 30 Hz ──────────────── │  arena + referee cameras)
+             │                                                         └─▶ arena/referee/hit, /poses
+             │ ◀── state/desired rules (hp, match_phase, ammo) ── Edge game service ◀┘ (RefereeSource)
+             └── WebRTC video (rendered from own pose) + data channels ──▶ app of each player
+```
+
+The edge game service consumes hits only through `RefereeSource`, so the
+same code runs against arena_sim and, later, the referee cameras. Each
+robot renders its own camera (the camera is a robot sensor); arena_sim
+never streams video.
 
 ## 2. Operating modes of a robot
 

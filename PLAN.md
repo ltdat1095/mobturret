@@ -512,9 +512,34 @@ first real deploy.
 - Observability dashboards + alerting
 - Penetration test + threat model
 
-## Phase 6 — Arena (planned)
+## Phase 6 — Arena (in progress, simulation first — the product's core)
 
-Full design: [`ARENA.md`](./ARENA.md).
+Full design: [`ARENA.md`](./ARENA.md). Direction 2026-11-28: robots are
+**tanks** (track drive + turret); the arena game is the product.
+
+### A1 — Contracts ✅ (2026-11-28)
+- [x] `aim` + `throttle`/`turn`; `status` + `pose`/`hp`/`match_phase` (`contracts/rtc/`)
+- [x] `contracts/arena/`: sim input / fire / world, referee hit / poses
+- [x] `/rooms` REST + `Room` schema + error codes (`openapi.yaml`)
+- [x] Shared C++ model `robot_sim/sim/arena_types.*` (layout, tank geometry, codecs)
+
+### A2 — Tanks in a shared simulated arena ✅ (2026-11-28)
+- [x] `arena_sim`: hull physics + collisions, darts, hits → `arena/referee/hit`
+- [x] `robot_sim --arena`: drive, rules (hp / match_phase), arena render of other tanks
+- [x] App: dual joystick, HUD hp / phase
+
+### A3 — Matches ✅ in simulation (2026-11-28)
+- [x] Edge game service (`server/internal/game`): rooms, lifecycle, HP/score, rules → robots
+- [x] App Play: rooms, lobby, scoreboard, results
+
+**Done when:** two players on two app windows join a room, drive their
+tanks, see each other in the video, and the match ends with a winner.
+Verified by `robot_sim/e2e/rtc/match.py` on `dev-stack.sh` (PLAYERS=2):
+join → COUNTDOWN (fire refused) → LIVE (rules hp 3 / armed / MANUAL) →
+3 referee hits from arena_sim → ENDED, p1 wins, p2 out (13/13). Two
+humans in two browser windows: not yet tried.
+
+### Later (hardware / production)
 
 - Edge arena server (same Go codebase as `server/`, SQLite repo,
   local broker, signaling, NTP, room/game service)
