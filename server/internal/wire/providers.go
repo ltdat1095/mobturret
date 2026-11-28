@@ -17,6 +17,7 @@ import (
 	"mobturret/server/internal/auth"
 	"mobturret/server/internal/config"
 	"mobturret/server/internal/db"
+	"mobturret/server/internal/game"
 	"mobturret/server/internal/handlers"
 	"mobturret/server/internal/iot"
 	"mobturret/server/internal/lease"
@@ -41,6 +42,8 @@ var ServerSet = gw.NewSet(
 	turrets.NewService,
 	ProvideRtcPublisher,
 	ProvideRtcService,
+	ProvideReferee,
+	ProvideGameService,
 	ProvideMQTTIngest,
 	handlers.New,
 	NewEngine,
@@ -129,6 +132,7 @@ func ProvideMQTTClient(cfg config.Config, log *zap.Logger) *mqtt.Client {
 		Username:  cfg.MQTTUsername,
 		Password:  cfg.MQTTPassword,
 		ClientID:  cfg.MQTTClientID,
+		Arena:     cfg.GameEnabled,
 	}, log.Named("mqtt"))
 }
 
@@ -154,23 +158,55 @@ func ProvideRtcService(ts *turrets.Service, li *lease.Issuer, pub rtc.Publisher,
 	return rtc.New(ts, li, pub, log.Named("rtc"))
 }
 
+// ProvideReferee is the referee source fed by the MQTT ingest path
+// (arena/referee/hit).
+func ProvideReferee(log *zap.Logger) *game.MQTTReferee {
+	return game.NewMQTTReferee(log.Named("referee"))
+}
+
+// ProvideGameService builds the arena game service and runs its ticker
+// until ctx is cancelled (or cleanup). nil when GAME_ENABLED=false: no
+// /rooms routes, no rtc gating.
+func ProvideGameService(ctx context.Context, cfg config.Config, ts *turrets.Service, users db.Users, rs *rtc.Service, ref *game.MQTTReferee, mq *mqtt.Client, log *zap.Logger) (*game.Service, func()) {
+	if !cfg.GameEnabled {
+		return nil, func() {}
+	}
+	gs := game.New(ts, users, ref, log.Named("game"))
+	rs.SetMatchGate(gs)
+	gs.SetMatchPublisher(matchPublisher{mq})
+	gctx, cancel := context.WithCancel(ctx)
+	go gs.Run(gctx)
+	return gs, cancel
+}
+
 // MQTTIngest marks the started authority connection (subscribed, ingesting).
 type MQTTIngest struct{}
 
-func ProvideMQTTIngest(ctx context.Context, c *mqtt.Client, svc *turrets.Service, rs *rtc.Service) (MQTTIngest, func(), error) {
-	// The robot's signaling messages (turret/{id}/signal/out) go to the rtc
-	// service; everything else is robot state.
-	handler := func(ctx context.Context, topic string, body []byte, retained bool) {
+func ProvideMQTTIngest(ctx context.Context, c *mqtt.Client, svc *turrets.Service, rs *rtc.Service, ref *game.MQTTReferee) (MQTTIngest, func(), error) {
+	if err := c.Start(ctx, IngestHandler(svc, rs, ref)); err != nil {
+		return MQTTIngest{}, nil, err
+	}
+	return MQTTIngest{}, c.Close, nil
+}
+
+// IngestHandler routes the server's MQTT subscriptions: the robot's
+// signaling messages (turret/{id}/signal/out) go to the rtc service,
+// referee hits to the game service's referee source, everything else is
+// robot state.
+func IngestHandler(svc *turrets.Service, rs *rtc.Service, ref *game.MQTTReferee) mqtt.Handler {
+	return func(ctx context.Context, topic string, body []byte, retained bool) {
+		if topic == game.RefereeHitTopic {
+			if ref != nil && !retained { // a retained hit is a stale replay
+				ref.Deliver(body)
+			}
+			return
+		}
 		if id, ok := signalTopicRobot(topic); ok {
 			rs.FromRobot(id, body)
 			return
 		}
 		svc.Ingest(ctx, topic, body, retained)
 	}
-	if err := c.Start(ctx, handler); err != nil {
-		return MQTTIngest{}, nil, err
-	}
-	return MQTTIngest{}, c.Close, nil
 }
 
 // signalTopicRobot extracts the robot id from turret/{id}/signal/out.
@@ -184,4 +220,11 @@ func signalTopicRobot(topic string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimPrefix(id, "turret/"), true
+}
+
+// matchPublisher sends the arena scoreboard (game.MatchTopic) retained.
+type matchPublisher struct{ c *mqtt.Client }
+
+func (m matchPublisher) PublishMatch(ctx context.Context, body []byte) error {
+	return m.c.Publish(ctx, game.MatchTopic, body, 1, true)
 }

@@ -56,6 +56,11 @@ type Config struct {
 	// DevUI mounts the browser harness for the real-time plane (/dev/rtc).
 	// Off by default: it is a development tool, not the product UI.
 	DevUI bool
+
+	// GameEnabled serves the arena rooms (/rooms, internal/game) and
+	// consumes arena/referee/hit. On by default for the local / edge
+	// server; cmd/lambda-api never enables it (rooms live on the edge).
+	GameEnabled bool
 }
 
 var defaults = map[string]any{
@@ -89,6 +94,8 @@ var defaults = map[string]any{
 	"RTC_LEASE_ISSUER": "cloud",
 
 	"DEV_UI": false,
+
+	"GAME_ENABLED": true,
 }
 
 // Load reads envFile if it exists (a missing file is fine: in Docker and on
@@ -154,5 +161,7 @@ func Load(envFile string) (Config, error) {
 		RTCLeaseIssuer: v.GetString("RTC_LEASE_ISSUER"),
 
 		DevUI: v.GetBool("DEV_UI"),
+
+		GameEnabled: v.GetBool("GAME_ENABLED"),
 	}, nil
 }

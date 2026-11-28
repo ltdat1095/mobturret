@@ -49,10 +49,13 @@ func initializeApp(ctx context.Context) (*wire.App, func(), error) {
 		return nil, nil, err
 	}
 	rtcService := wire.ProvideRtcService(service, issuer, rtcPublisher, logger)
-	handlersHandlers := handlers.New(dynamo, tokens, service, rtcService)
+	mqttReferee := wire.ProvideReferee(logger)
+	gameService, cleanup2 := wire.ProvideGameService(ctx, config, service, dynamo, rtcService, mqttReferee, client, logger)
+	handlersHandlers := handlers.New(dynamo, tokens, service, rtcService, gameService)
 	engine := wire.NewEngine(config, logger, handlersHandlers)
-	mqttIngest, cleanup2, err := wire.ProvideMQTTIngest(ctx, client, service, rtcService)
+	mqttIngest, cleanup3, err := wire.ProvideMQTTIngest(ctx, client, service, rtcService, mqttReferee)
 	if err != nil {
+		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
@@ -63,6 +66,7 @@ func initializeApp(ctx context.Context) (*wire.App, func(), error) {
 		MQTT:   mqttIngest,
 	}
 	return app, func() {
+		cleanup3()
 		cleanup2()
 		cleanup()
 	}, nil

@@ -15,6 +15,7 @@ import (
 
 	"mobturret/server/internal/auth"
 	"mobturret/server/internal/db"
+	"mobturret/server/internal/game"
 	mw "mobturret/server/internal/middleware"
 	"mobturret/server/internal/payload"
 	"mobturret/server/internal/rtc"
@@ -28,10 +29,11 @@ type Handlers struct {
 	tokens  *auth.Tokens
 	turrets *turrets.Service
 	rtc     *rtc.Service
+	game    *game.Service // nil = no /rooms routes (GAME_ENABLED=false, Lambda)
 }
 
-func New(users db.Users, tokens *auth.Tokens, ts *turrets.Service, rs *rtc.Service) *Handlers {
-	return &Handlers{users: users, tokens: tokens, turrets: ts, rtc: rs}
+func New(users db.Users, tokens *auth.Tokens, ts *turrets.Service, rs *rtc.Service, gs *game.Service) *Handlers {
+	return &Handlers{users: users, tokens: tokens, turrets: ts, rtc: rs, game: gs}
 }
 
 // Register mounts every route of the OpenAPI contract.
@@ -53,6 +55,15 @@ func (h *Handlers) Register(r *gin.Engine) {
 	authed.GET("/turrets/:robot_id/rtc-signal", h.rtcSignalOut)
 	authed.POST("/turrets/:robot_id/lease", h.leaseRenew)
 	authed.DELETE("/turrets/:robot_id/lease", h.leaseRelease)
+	// Arena rooms (ARENA.md): the edge game service only.
+	if h.game != nil {
+		authed.GET("/rooms", h.listRooms)
+		authed.POST("/rooms", h.createRoom)
+		authed.GET("/rooms/:room_id", h.getRoom)
+		authed.POST("/rooms/:room_id/join", h.joinRoom)
+		authed.POST("/rooms/:room_id/leave", h.leaveRoom)
+		authed.POST("/rooms/:room_id/start", h.startRoom)
+	}
 
 	r.NoRoute(func(c *gin.Context) {
 		mw.AbortWithError(c, http.StatusNotFound, mw.CodeNotFound, "no such route")
@@ -126,7 +137,19 @@ func fail(c *gin.Context, err error) {
 		mw.AbortWithError(c, http.StatusForbidden, mw.CodeInvalidClaim, "unknown robot or wrong claim code")
 	case errors.Is(err, db.ErrAlreadyClaimed):
 		mw.AbortWithError(c, http.StatusConflict, mw.CodeAlreadyClaimed, "robot is owned by another user")
-	case errors.Is(err, rtc.ErrRobotOffline):
+	case errors.Is(err, game.ErrRoomNotFound):
+		mw.AbortWithError(c, http.StatusNotFound, mw.CodeNotFound, "room not found")
+	case errors.Is(err, game.ErrRoomFull):
+		mw.AbortWithError(c, http.StatusConflict, mw.CodeRoomFull, "room is full")
+	case errors.Is(err, game.ErrRoomNotJoinable):
+		mw.AbortWithError(c, http.StatusConflict, mw.CodeRoomNotJoinable, "room is not in LOBBY")
+	case errors.Is(err, game.ErrRobotBusy):
+		mw.AbortWithError(c, http.StatusConflict, mw.CodeRobotBusy, "robot is already in a room")
+	case errors.Is(err, game.ErrNotHost):
+		mw.AbortWithError(c, http.StatusConflict, mw.CodeNotHost, "only the host can start the match")
+	case errors.Is(err, game.ErrNotEnoughPlayers):
+		mw.AbortWithError(c, http.StatusConflict, mw.CodeNotEnoughPlayers, "at least 2 players are needed")
+	case errors.Is(err, rtc.ErrRobotOffline), errors.Is(err, game.ErrRobotOffline):
 		mw.AbortWithError(c, http.StatusConflict, mw.CodeRobotOffline, "robot is offline")
 	case errors.Is(err, rtc.ErrLeaseHeld):
 		mw.AbortWithError(c, http.StatusConflict, mw.CodeLeaseHeld, "another controller holds the lease")

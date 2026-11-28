@@ -92,7 +92,7 @@ func setup(t *testing.T) *env {
 
 	leases := lease.NewIssuer(key, cfg.RTCLeaseIssuer, cfg.RTCLeaseTTL)
 	rtcSvc := rtc.New(svc, leases, mq, log)
-	srv := httptest.NewServer(appwire.NewEngine(cfg, log, handlers.New(repo, tokens, svc, rtcSvc)))
+	srv := httptest.NewServer(appwire.NewEngine(cfg, log, handlers.New(repo, tokens, svc, rtcSvc, nil)))
 	t.Cleanup(srv.Close)
 	return &env{t: t, cfg: cfg, repo: repo, svc: svc, mq: mq, srv: srv, ct: ct, log: log}
 }

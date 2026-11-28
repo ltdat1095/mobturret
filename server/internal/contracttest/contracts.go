@@ -54,21 +54,24 @@ func load() (*Contracts, error) {
 	}
 	c := jsonschema.NewCompiler()
 	c.AssertFormat()
-	files, err := filepath.Glob(filepath.Join(dir, "mqtt", "*.schema.json"))
-	if err != nil {
-		return nil, err
-	}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
+	// openapi.yaml references mqtt/, rtc/ and arena/ schemas.
+	for _, sub := range []string{"mqtt", "rtc", "arena"} {
+		files, err := filepath.Glob(filepath.Join(dir, sub, "*.schema.json"))
 		if err != nil {
 			return nil, err
 		}
-		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(b))
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
-		}
-		if err := c.AddResource(baseURL+"mqtt/"+filepath.Base(f), doc); err != nil {
-			return nil, err
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				return nil, err
+			}
+			doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(b))
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", f, err)
+			}
+			if err := c.AddResource(baseURL+sub+"/"+filepath.Base(f), doc); err != nil {
+				return nil, err
+			}
 		}
 	}
 	y, err := os.ReadFile(filepath.Join(dir, "http", "openapi.yaml"))
@@ -134,6 +137,16 @@ func validate(s *jsonschema.Schema, body []byte) error {
 // ValidateMQTT checks body against contracts/mqtt/<schemaFile>.
 func (c *Contracts) ValidateMQTT(schemaFile string, body []byte) error {
 	s, err := c.schema(baseURL + "mqtt/" + schemaFile)
+	if err != nil {
+		return err
+	}
+	return validate(s, body)
+}
+
+// ValidateSchema checks body against contracts/<rel> (e.g.
+// "arena/referee-hit.schema.json").
+func (c *Contracts) ValidateSchema(rel string, body []byte) error {
+	s, err := c.schema(baseURL + rel)
 	if err != nil {
 		return err
 	}

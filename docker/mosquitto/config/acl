@@ -4,6 +4,9 @@
 # Server = authority: full access to the robot tree.
 user mobturret-server
 topic readwrite turret/#
+# Arena (contracts/arena): the edge game service reads referee hits / poses.
+topic read arena/#
+topic write arena/match
 
 # Robots: MQTT username = robot_id (UUID); %u is substituted per connection.
 pattern read turret/%u/state/desired
@@ -11,3 +14,18 @@ pattern write turret/%u/state/reported
 pattern write turret/%u/telemetry
 pattern write turret/%u/status
 pattern write turret/%u/evt/#
+# Real-time plane signaling relay (contracts/rtc): server <-> robot.
+pattern read turret/%u/signal/in
+pattern write turret/%u/signal/out
+
+# Simulation only: arena_sim is the shared world and the stand-in referee.
+user arena-sim
+topic read sim/arena/#
+topic write sim/arena/world
+topic write arena/referee/#
+
+# Simulated robots (username = robot_id): own input/fire, shared world.
+pattern write sim/arena/%u/#
+pattern read sim/arena/world
+# Every robot reads the arena scoreboard (contracts/arena/match-state).
+pattern read arena/match

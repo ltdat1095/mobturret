@@ -149,22 +149,11 @@ func (s *Service) Get(ctx context.Context, userID, robotID string) (db.Turret, e
 
 // PatchDesired merges p into the current desired state, bumps the version,
 // persists it (conditional on the previous version) and publishes the full
-// document retained. Returns the new version.
+// document retained. Returns the new version. Owner-only; rules are not
+// patchable (they belong to the arena game service, see SetRules).
 func (s *Service) PatchDesired(ctx context.Context, userID, robotID string, p DesiredPatch) (int64, error) {
-	unlock := s.lock(robotID)
-	defer unlock()
-	for attempt := 0; attempt < 20; attempt++ {
-		if attempt > 0 { // another process won the conditional write; back off
-			time.Sleep(time.Duration(5+mrand.IntN(20*attempt)) * time.Millisecond)
-		}
-		t, err := s.Get(ctx, userID, robotID)
-		if err != nil {
-			return 0, err
-		}
-		next := t.Desired
-		next.V = payload.SchemaV
-		next.Version = t.Desired.Version + 1
-		next.IssuedAtMs = s.now().UnixMilli()
+	get := func() (db.Turret, error) { return s.Get(ctx, userID, robotID) }
+	return s.updateDesired(ctx, robotID, get, func(next *payload.Desired) {
 		if p.Mode != nil {
 			next.Mode = *p.Mode
 		}
@@ -184,6 +173,60 @@ func (s *Service) PatchDesired(ctx context.Context, userID, robotID string, p De
 			}
 			next.Config = &merged
 		}
+	})
+}
+
+// RulesUpdate is an authority write of the arena game service (ARENA.md):
+// Rules replaces desired.rules as a whole; Mode / Armed are optional
+// (nil = unchanged).
+type RulesUpdate struct {
+	Rules payload.Rules
+	Mode  *string
+	Armed *bool
+}
+
+// SetRules writes the match rules (and optionally mode / armed) into the
+// robot's desired state through the same versioned, persisted, republished
+// path as PatchDesired. It is not owner-restricted (the edge game service
+// is the authority over every robot in a match) and not exposed over HTTP.
+func (s *Service) SetRules(ctx context.Context, robotID string, u RulesUpdate) (int64, error) {
+	get := func() (db.Turret, error) {
+		t, err := s.repo.GetTurret(ctx, robotID)
+		if errors.Is(err, db.ErrNotFound) {
+			return db.Turret{}, ErrNotFound
+		}
+		return t, err
+	}
+	return s.updateDesired(ctx, robotID, get, func(next *payload.Desired) {
+		r := u.Rules // copy: never alias the caller's or the stored document
+		next.Rules = &r
+		if u.Mode != nil {
+			next.Mode = *u.Mode
+		}
+		if u.Armed != nil {
+			next.Armed = *u.Armed
+		}
+	})
+}
+
+// updateDesired is read → mutate → conditional write (retry on a version
+// conflict) → publish newest, under the per-robot lock.
+func (s *Service) updateDesired(ctx context.Context, robotID string, get func() (db.Turret, error), mutate func(*payload.Desired)) (int64, error) {
+	unlock := s.lock(robotID)
+	defer unlock()
+	for attempt := 0; attempt < 20; attempt++ {
+		if attempt > 0 { // another process won the conditional write; back off
+			time.Sleep(time.Duration(5+mrand.IntN(20*attempt)) * time.Millisecond)
+		}
+		t, err := get()
+		if err != nil {
+			return 0, err
+		}
+		next := t.Desired
+		next.V = payload.SchemaV
+		next.Version = t.Desired.Version + 1
+		next.IssuedAtMs = s.now().UnixMilli()
+		mutate(&next)
 		err = s.repo.PutDesired(ctx, robotID, t.Desired.Version, next)
 		if errors.Is(err, db.ErrVersionConflict) {
 			continue
@@ -192,7 +235,7 @@ func (s *Service) PatchDesired(ctx context.Context, userID, robotID string, p De
 			return 0, err
 		}
 		if err := s.publishNewest(ctx, robotID, next); err != nil {
-			// Persisted but maybe not on the wire: the next PATCH publishes
+			// Persisted but maybe not on the wire: the next update publishes
 			// a newer full document.
 			return 0, fmt.Errorf("desired v%d persisted but not published: %w", next.Version, err)
 		}

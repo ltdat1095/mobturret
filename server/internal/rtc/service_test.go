@@ -179,3 +179,63 @@ func TestRelayOnlyForHolderAndBufferReset(t *testing.T) {
 		t.Fatalf("second poll = %+v", p2)
 	}
 }
+
+type fakeGate struct{ uid string }
+
+func (g fakeGate) MatchController(string) (string, bool) { return g.uid, g.uid != "" }
+
+// During a match only the robot's player may open / renew a session.
+func TestMatchGate(t *testing.T) {
+	w := newWorld(t, payload.StatusOnline)
+	ctx := context.Background()
+	s, err := w.svc.Session(ctx, ownerA, robotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.svc.SetMatchGate(fakeGate{uid: ownerA})
+	if _, err := w.svc.Renew(ctx, ownerA, robotID, s.SessionID); err != nil {
+		t.Fatalf("player renew: %v", err)
+	}
+	w.svc.SetMatchGate(fakeGate{uid: "99999999-2222-4333-8444-555555555555"})
+	if _, err := w.svc.Session(ctx, ownerA, robotID); !errors.Is(err, ErrLeaseHeld) {
+		t.Fatalf("session: %v, want ErrLeaseHeld", err)
+	}
+	if _, err := w.svc.Renew(ctx, ownerA, robotID, s.SessionID); !errors.Is(err, ErrLeaseHeld) {
+		t.Fatalf("renew: %v, want ErrLeaseHeld", err)
+	}
+	w.svc.SetMatchGate(fakeGate{}) // no match
+	if _, err := w.svc.Session(ctx, ownerA, robotID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type hookGate struct {
+	fakeGate
+	calls [][2]string
+}
+
+func (g *hookGate) PlayerReconnected(_ context.Context, robot, user string) {
+	g.calls = append(g.calls, [2]string{robot, user})
+}
+
+// Every successful session tells the game (re-arm after a lost lease);
+// refused sessions do not.
+func TestReconnectHook(t *testing.T) {
+	w := newWorld(t, payload.StatusOnline)
+	ctx := context.Background()
+	g := &hookGate{fakeGate: fakeGate{uid: ownerA}}
+	w.svc.SetMatchGate(g)
+	if _, err := w.svc.Session(ctx, ownerA, robotID); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.calls) != 1 || g.calls[0] != [2]string{robotID, ownerA} {
+		t.Fatalf("calls = %v", g.calls)
+	}
+	g.uid = "99999999-2222-4333-8444-555555555555"
+	if _, err := w.svc.Session(ctx, ownerA, robotID); !errors.Is(err, ErrLeaseHeld) {
+		t.Fatal(err)
+	}
+	if len(g.calls) != 1 {
+		t.Fatal("hook called for a refused session")
+	}
+}

@@ -26,11 +26,20 @@ var Subscriptions = []string{
 	"turret/+/signal/out",
 }
 
+// ArenaSubscriptions are consumed by the arena game service (ARENA.md):
+// referee hits. Subscribed separately from Subscriptions, so a broker ACL
+// that does not grant arena/# to the server only loses these.
+var ArenaSubscriptions = []string{
+	"arena/referee/hit",
+}
+
 type Options struct {
 	BrokerURL string
 	Username  string
 	Password  string
 	ClientID  string
+	// Arena also subscribes ArenaSubscriptions (GAME_ENABLED).
+	Arena bool
 }
 
 // Handler receives messages on Subscriptions.
@@ -72,11 +81,23 @@ func (c *Client) Start(ctx context.Context, handler Handler) error {
 			for i, t := range Subscriptions {
 				subs[i] = paho.SubscribeOptions{Topic: t, QoS: 1}
 			}
+			var arena []paho.SubscribeOptions
+			if o.Arena {
+				for _, t := range ArenaSubscriptions {
+					arena = append(arena, paho.SubscribeOptions{Topic: t, QoS: 1})
+				}
+			}
 			go func() { // OnConnectionUp must not block
 				sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				defer cancel()
 				if _, err := cm.Subscribe(sctx, &paho.Subscribe{Subscriptions: subs}); err != nil {
 					log.Error("mqtt subscribe failed", zap.Error(err))
+				}
+				if len(arena) == 0 {
+					return
+				}
+				if _, err := cm.Subscribe(sctx, &paho.Subscribe{Subscriptions: arena}); err != nil {
+					log.Error("mqtt arena subscribe failed (broker ACL must grant the server read on arena/#)", zap.Error(err))
 				}
 			}()
 		},

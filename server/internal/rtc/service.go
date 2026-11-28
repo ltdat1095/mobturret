@@ -76,6 +76,12 @@ type Poll struct {
 	Next  int64     `json:"next"`
 }
 
+// MatchGate tells the rtc service which player controls a robot during an
+// arena match (implemented by *game.Service). ok=false outside a match.
+type MatchGate interface {
+	MatchController(robotID string) (userID string, ok bool)
+}
+
 type holder struct {
 	userID    string
 	sessionID string
@@ -89,6 +95,7 @@ type Service struct {
 	pub     Publisher
 	log     *zap.Logger
 	now     func() time.Time
+	gate    MatchGate // nil = no arena game service
 
 	mu      sync.Mutex
 	holders map[string]holder    // robot_id -> current lease holder
@@ -105,6 +112,20 @@ func New(ts *turrets.Service, li *lease.Issuer, pub Publisher, log *zap.Logger) 
 	}
 }
 
+// SetMatchGate installs the arena gate: while a robot is in a COUNTDOWN /
+// LIVE match only its player may open or renew a session (ErrLeaseHeld
+// otherwise). Call before serving requests.
+func (s *Service) SetMatchGate(g MatchGate) { s.gate = g }
+
+// gated reports whether a match reserves robotID for someone else.
+func (s *Service) gated(userID, robotID string) bool {
+	if s.gate == nil {
+		return false
+	}
+	uid, ok := s.gate.MatchController(robotID)
+	return ok && uid != userID
+}
+
 // LeaseTTL is the lifetime of the leases this service issues.
 func (s *Service) LeaseTTL() time.Duration { return s.leases.TTL() }
 
@@ -113,13 +134,35 @@ func (s *Service) LeaseTTL() time.Duration { return s.leases.TTL() }
 // user opening a new session takes over (the old session can no longer
 // renew). The robot's signaling buffer is cleared, so the new session
 // never sees a previous session's offer.
+// ReconnectHook is optionally implemented by the MatchGate: told after
+// every successful Session, so the game can re-arm a player's robot that
+// dropped to SAFE when its previous lease expired.
+type ReconnectHook interface {
+	PlayerReconnected(ctx context.Context, robotID, userID string)
+}
+
+// Session checks ownership and that the robot is ONLINE, then gives the
+// caller the lease (see session).
 func (s *Service) Session(ctx context.Context, userID, robotID string) (Session, error) {
+	sess, err := s.session(ctx, userID, robotID)
+	if err == nil {
+		if h, ok := s.gate.(ReconnectHook); ok {
+			h.PlayerReconnected(ctx, robotID, userID)
+		}
+	}
+	return sess, err
+}
+
+func (s *Service) session(ctx context.Context, userID, robotID string) (Session, error) {
 	t, err := s.turrets.Get(ctx, userID, robotID)
 	if err != nil {
 		return Session{}, err
 	}
 	if t.Status != "ONLINE" {
 		return Session{}, ErrRobotOffline
+	}
+	if s.gated(userID, robotID) {
+		return Session{}, ErrLeaseHeld
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -147,6 +190,9 @@ func (s *Service) Session(ctx context.Context, userID, robotID string) (Session,
 func (s *Service) Renew(ctx context.Context, userID, robotID, sessionID string) (Grant, error) {
 	if _, err := s.turrets.Get(ctx, userID, robotID); err != nil {
 		return Grant{}, err
+	}
+	if s.gated(userID, robotID) {
+		return Grant{}, ErrLeaseHeld
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

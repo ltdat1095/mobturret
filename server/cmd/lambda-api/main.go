@@ -59,7 +59,10 @@ func newEngine(ctx context.Context) (*gin.Engine, error) {
 	svc := turrets.NewService(repo, pub, log)
 	leases := appwire.ProvideLeaseIssuer(key, cfg)
 	rtcSvc := appwire.ProvideRtcService(svc, leases, pub, log)
-	return appwire.NewEngine(cfg, log, handlers.New(repo, tokens, svc, rtcSvc)), nil
+	// No game service: arena rooms live on the edge server (one process,
+	// in-memory rooms, local referee over MQTT), never on Lambda. /rooms is
+	// therefore 404 here.
+	return appwire.NewEngine(cfg, log, handlers.New(repo, tokens, svc, rtcSvc, nil)), nil
 }
 
 func handler(engine *gin.Engine) func(context.Context, events.APIGatewayV2HTTPRequest) (events.APIGatewayV2HTTPResponse, error) {

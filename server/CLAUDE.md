@@ -113,6 +113,7 @@ server/
 │   ├── rtc/                          # Phase 3: rtc-session, lease renew/release (holder per robot, in memory), signaling relay (HTTP ⇄ MQTT signal/{in,out})
 │   ├── lease/                        # controller lease ES256 issue/verify (same key as user JWTs, contracts/rtc/lease.schema.json)
 │   ├── webui/                        # DEV_UI=true: browser harness at /dev/rtc (relay signaling, aim/fire)
+│   ├── game/                         # arena game service: rooms, match lifecycle, HP/score, referee hits (in memory)
 │   ├── turrets/                      # authority logic: provision, claim, PATCH desired (versioned, republish-if-newer), ingest, lifecycle
 │   ├── mqtt/                         # paho.golang autopaho connection (publish desired, subscribe robot topics)
 │   ├── iot/                          # IoT Data Plane publisher (PUBLISHER=iot)
@@ -229,6 +230,69 @@ messages and passwd entries.
 build the same Gin engine, config (Viper, env vars only on Lambda) and
 `turrets.Service`; only the publisher differs. `cmd/lambda-ingest`
 feeds the same `turrets` ingest as the MQTT subscription.
+
+## Arena game service (`internal/game`)
+
+Edge-only (ARENA.md): the edge server is the game / referee authority;
+robots only enforce the `rules` it writes into their desired state.
+`GAME_ENABLED` (default `true`) enables it in `cmd/server`;
+`cmd/lambda-api` never serves rooms (`/rooms` is 404 there).
+
+- **Endpoints** (`openapi.yaml`, schema `Room`): `GET/POST /rooms`,
+  `GET /rooms/{id}`, `POST /rooms/{id}/join|leave|start`. Create: caller
+  = host (not a player until it joins). Join: robot owned by the caller
+  (else 404) and ONLINE (409 `ROBOT_OFFLINE`), LOBBY only
+  (`ROOM_NOT_JOINABLE`), `max_players` (`ROOM_FULL`), one room per robot
+  among rooms not ENDED (`ROBOT_BUSY`), one robot per player (re-join with
+  another robot swaps it). Start: host only (`NOT_HOST`), ≥ 2 players
+  (`NOT_ENOUGH_PLAYERS`). Leave: LOBBY removes; COUNTDOWN/LIVE forfeits
+  (hp 0, alive false, robot disarmed, listed until the end); ENDED clears
+  the robot's rules; a non-player leave is a no-op. Colours in join order
+  (first free of `#e53935 #1e88e5 #43a047 #fdd835`).
+- **Lifecycle** (ticker `Run`, 100 ms): start → COUNTDOWN
+  (`starts_at_ms = now + 3 s`, `ends_at_ms = starts_at_ms + duration_s`)
+  → LIVE → ENDED when ≤ 1 player is alive or at `ends_at_ms`. Winner: most
+  hp, then most score; a tie on both → `winner_user_id: null`. ENDED rooms
+  are dropped after 30 min (players that never left get their rules
+  cleared then; joining another room also clears them).
+- **Rules written** (`turrets.Service.SetRules`: same versioned / persisted /
+  republished path as PATCH, not owner-restricted, not on HTTP; rules
+  replace `desired.rules` as a whole; `ammo_left`, `match_phase`, `hp` are
+  always serialized, null included):
+
+  | When | `rules` | also |
+  |---|---|---|
+  | COUNTDOWN | `{match_phase: COUNTDOWN, hp: hp_start, ammo_left: ammo_start, fire_cooldown_ms: 500}` | `armed: true`, `mode: MANUAL` |
+  | LIVE / every hit | `{match_phase: LIVE, hp, ammo_left: ammo_start, fire_cooldown_ms: 500}` | hp 0 (or forfeit) → `armed: false` |
+  | ENDED | `{match_phase: ENDED, hp, ammo_left: 0, fire_cooldown_ms: 500}` | `armed: false` |
+  | left / released | `{match_phase: null, hp: null, ammo_left: null}` | — |
+
+  `ammo_left` is a refill (robot reloads only when the value changes): it
+  stays `ammo_start` through a match; ENDED sets 0 so the next match's
+  `ammo_start` is a change again. Mode/armed are not restored after a
+  match. A failed write is retried every tick until a newer write for that
+  robot succeeds.
+- **Referee**: `game.RefereeSource`; `game.MQTTReferee` is fed by the MQTT
+  ingest (`arena/referee/hit`, QoS 1, subscribed separately from the robot
+  topics — the broker ACL must grant the server read on `arena/#`).
+  Tolerant decode (`contracts/arena/referee-hit.schema.json`). A hit counts
+  only in LIVE, shooter and target alive players of the same room, target ≠
+  shooter, once per (shooter, shot_seq): target hp − 1, shooter score + 1.
+- **rtc gating**: while a robot is in a COUNTDOWN/LIVE match only its player
+  may open / renew an rtc session (`rtc.Service.SetMatchGate`).
+- **In memory**: one process; a restart loses every room (robots keep their
+  last desired rules). Persist (SQLite on the edge / DynamoDB online) later.
+
+- **Scoreboard `arena/match`** (`internal/game/match_state.go`,
+  `contracts/arena/match-state.schema.json`): QoS 1 retained; the latest
+  COUNTDOWN / LIVE room (an ENDED one for 30 s, else idle with
+  `room_id: null`); published by the ticker on every change and at 1 Hz
+  while a match runs. Robots draw health bars over the other tanks from
+  it; display only.
+- **Re-arm on reconnect:** `rtc.Service.Session` calls the gate's
+  optional `ReconnectHook.PlayerReconnected`; the game re-writes MANUAL +
+  armed (with the current rules) for an alive player in COUNTDOWN / LIVE,
+  because the robot dropped to SAFE when the old lease expired.
 
 ## Phase 2 — Lambda (P2-M1)
 

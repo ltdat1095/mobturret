@@ -66,7 +66,7 @@ func TestRecordedEvents(t *testing.T) {
 	cfg := config.Config{CORSAllowOrigins: []string{"http://localhost:5173"}}
 	leases := lease.NewIssuer(key, "test", 8*time.Second)
 	rtcSvc := rtc.New(svc, leases, pub, zap.NewNop())
-	h := handler(appwire.NewEngine(cfg, zap.NewNop(), handlers.New(repo, tokens, svc, rtcSvc)))
+	h := handler(appwire.NewEngine(cfg, zap.NewNop(), handlers.New(repo, tokens, svc, rtcSvc, nil)))
 	ctx := context.Background()
 
 	call := func(ev events.APIGatewayV2HTTPRequest, want int, tmpl string) events.APIGatewayV2HTTPResponse {
