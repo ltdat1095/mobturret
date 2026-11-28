@@ -32,6 +32,9 @@ Documentation map:
   initial-step problems (LPUART3 baud, missing printk, SoC crash,
   broken SDK file, SDK auto-selection), their root causes, and the
   fixes that produced the working recipe. Read this for context.
+- **RPMsg works as of 2026-11-28** (`turret-ctrl` echo); the two bisect
+  files below are history — their address conclusions are wrong, see
+  [`./RPMSG.md`](./RPMSG.md) §8.
 - [`./RPMSG_BISECT_20260902.md`](./RPMSG_BISECT_20260902.md) —
   the 17-iteration v1–v17 bisect that got the link half-up.
   A55 side works; M33 side has an unidentified LPUART2 console
@@ -48,6 +51,11 @@ Documentation map:
 ## TL;DR
 
 ```bash
+# ONE COMMAND — build, upload, restart the M33, capture the console,
+# crash-check the A55 and probe the RPMsg link:
+gun_bot/tools/m33.sh deploy
+
+# ...or do it by hand:
 cd m33_firmware/gun_controller
 cmake --preset=debug
 cmake --build --preset=debug
@@ -119,7 +127,10 @@ in [`./INIT_SOURCE_PROBLEM.md`](./INIT_SOURCE_PROBLEM.md) § 2.1 and
 | `m33_firmware/{modules,bootloader,tools,.west}/` | West workspace output. Populated by `west update`. All in `.gitignore`. The critical entry is `modules/hal/nxp` at `c7f1b8449` (the MobTurret 1 Mbaud SDK patch). |
 | `./IPC.md` | The A55 ↔ M33 wire contract (M33-side mirror). The main artifact of this subproject. |
 | `./RPMSG.md` | M33-side transport implementation: resource table, MU1 client, Zephyr Kconfig, A55 DTB address map. |
-| `./HOW_TO_DEBUG.md` | Operational playbook: deploy to hardware, monitor, debug, recover. |
+| `./HOW_TO_DEBUG.md` | Operational playbook: deploy to hardware, monitor, debug, recover. §11 documents the automated deploy loop. |
+| `./tools/m33.sh` | **Automated build/deploy/restart loop** for the M33 — one command per RPMsg bisect iteration (build → upload → stop → drain console → start → crash check → capture → A55 probe). See [`./HOW_TO_DEBUG.md`](./HOW_TO_DEBUG.md) §11. |
+| `./tools/m33_console.py` | `pyserial` console reader for `/dev/ttyACM1` with `drain` (flush stale bytes) and `capture` (save the boot banner) sub-commands. |
+| `./tools/tests/` | Offline tests for the deploy loop — a mock board stands in for the A55. Run `gun_bot/tools/tests/run_tests.sh`. |
 | `./SERVO_SETUP.md` | SC15 bus bring-up, SCSCL protocol, motion safety envelope (§0). |
 | `./INIT_SOURCE_PROBLEM.md` | Initial-step archaeology (root causes and fixes). |
 | `./m33_firmware/BUILD_SYSTEM.md` | Build system reference (clone → build → deploy). |

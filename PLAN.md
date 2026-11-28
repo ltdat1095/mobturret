@@ -260,20 +260,24 @@ on a colleague's laptop.
 
 ### Deferred — real-robot bring-up (R0–R2)
 
-Resumes when the M33 RPMsg link works (`gun_bot/RPMSG_BISECT_20260903.md`).
+**2026-11-28: the M33 RPMsg link works** (`turret-ctrl` echo, verified on
+the board — `gun_bot/RPMSG.md`). R0 (Yocto/ROS2) is the next open
+question: the image on the board ships neither ROS2 nor paho/nlohmann.
 Server, app and contracts don't change: the real robot speaks the
 same contract as `robot_sim`.
 
 #### R0 — A55 toolchain
 
 - [ ] Generate the **Yocto SDK** (`bitbake … -c populate_sdk`) and
-      install it (see [`gun_bot_controller/CLAUDE.md`](./gun_bot_controller/CLAUDE.md))
-- [ ] Verify the `imx93-gunbot` image actually ships **ROS2 Humble**
-      (`meta-ros`) — the docs currently say "Ubuntu 22.04 hosted by
-      Yocto", which is contradictory. If ROS2 isn't available,
-      R1/R2 collapse into one process: `robot_sim/core/` +
-      an `RpmsgTurret` backend
-- [ ] Verify recipes for `paho-mqtt-cpp`, `nlohmann-json`, `spdlog`
+      install it (see [`gun_bot_controller/CLAUDE.md`](./gun_bot_controller/CLAUDE.md)
+      § Yocto project — paths, image contents, what's on the board)
+- [x] Verify the `imx93-gunbot` image ships **ROS2 Humble** — yes,
+      `meta-ros2-humble` (rclcpp, ros2cli, CycloneDDS + FastDDS). ROS2
+      is kept (decision 2026-11-28)
+- [x] Recipes for `paho-mqtt-cpp`, `nlohmann-json`, `spdlog` exist in
+      `meta-oe`; added to `imx93-gunbot.bb` 2026-11-28 (not built yet)
+- [ ] Flash the `imx93-gunbot` image to the board (it runs the stock
+      NXP image today) and re-verify RPMsg with its DTB
 - [ ] Empty ROS2 workspace at `gun_bot_controller/ros2_ws/` with
       package skeletons `gun_controller`, `cloud_bridge`
 

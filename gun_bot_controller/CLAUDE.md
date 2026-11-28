@@ -61,9 +61,12 @@ gun_bot_controller/
 ## Runtime stack (locked decisions)
 
 - **OS / distro:** A55 Linux image is built by a **separate Yocto
-  project** that lives outside this repo. That Yocto build also
-  produces an SDK we extract and cross-compile against.
-- **ROS2:** **Humble Hawksbill** on Ubuntu 22.04 (hosted by Yocto).
+  project** that lives outside this repo (scarthgap, Linux 6.6.36,
+  glibc 2.39 — see "Yocto project" below). That Yocto build also
+  produces the SDK we cross-compile against.
+- **ROS2:** **Humble Hawksbill** built into the Yocto image by
+  `meta-ros2-humble` (installed under `/opt/ros/humble` on the
+  target) — not Ubuntu.
 - **Language:** C++ (`rclcpp`). Rust ROS2 clients are still
   experimental; revisit if a hard requirement appears.
 - **RPMsg transport:** **Linux kernel `rpmsg_char` driver**
@@ -78,27 +81,54 @@ gun_bot_controller/
   the Yocto SDK; copy the resulting binaries + libs to the FRDM
   over SSH.
 
+## Yocto project (where things live — as of 2026-11-28)
+
+| What | Where |
+|---|---|
+| Yocto tree (NXP BSP, scarthgap) | `~/Desktop/autonomous_explorer/imx93-frdm-yocto/` |
+| Build dir | `…/imx93-frdm-yocto/frdm-imx93` (MACHINE=`imx93-frdm`, DISTRO=`imx93-gunbot`) |
+| Our layer | `…/imx93-frdm-yocto/sources/meta-planer` (own git repo) |
+| Image recipe | `meta-planer/recipes-core/images/imx93-gunbot.bb` |
+| A55 device tree | `meta-planer/recipes-kernel/linux/files/imx93-gunbot.dts` (includes `imx93-11x11-frdm.dts`; **`&lpuart3` disabled** — the M33 owns the servo bus) |
+| Wifi at boot | `meta-planer/recipes-core/wifi-autoconnect/` → `/etc/wifi/wpa_supplicant.conf` (TDat primary, Ngan Phung backup) |
+| M33 firmware baked into the image | `meta-planer/recipes-bsp/imx93-gunbot-firmware/files/imx93-m33-fw.elf` |
+| Built image | `frdm-imx93/tmp/deploy/images/imx93-frdm/imx93-gunbot-imx93-frdm.wic` (last built 2026-05-09) |
+| SDK installer | `frdm-imx93/tmp/deploy/sdk/` — **not generated yet** |
+| SDK install target | `/opt/imx93-gunbot-sdk` (planned) |
+
+The image ships ROS2 Humble (`rclcpp`, `ros2cli`, CycloneDDS + FastDDS),
+`gcc`, and the `rpmsg_char` / `rpmsg_ctrl` modules. `paho-mqtt-cpp`,
+`paho-mqtt-c`, `nlohmann-json`, `spdlog` were added to the recipe on
+2026-11-28 (plus `-dev` packages in `TOOLCHAIN_TARGET_TASK` for the SDK)
+— not in an image yet.
+
+**The board is not running this image.** As of 2026-11-28 the
+FRDM-iMX93 runs the stock NXP release image (`NXP i.MX Release Distro
+6.6-scarthgap`, kernel `…-gab2a7006a738`): no ROS2, no paho/nlohmann.
+ROS2 work needs the `imx93-gunbot` image flashed first. After a flash,
+`/lib/firmware` test ELFs and `/root/network.sh` are gone — redeploy the
+M33 with `gun_bot/tools/m33.sh deploy` and re-check RPMsg.
+
+**`/opt/jetson-perception-sdk` is NOT this SDK.** It is the Jetson Orin
+edge-server SDK (DISTRO `nano-perception`, CUDA, FastDDS-only ROS2).
+Same toolchain generation (gcc 13.4, glibc 2.39) but different ROS
+libraries — don't link A55 binaries against it. `/opt/ros/humble` is
+the laptop's x86_64 ROS (useful for `ros2 topic echo` against the
+board over DDS, not for cross-compiling).
+
 ## Cross-compile workflow (target)
 
-The A55 system image is built by a **separate Yocto project** at
-`~/Desktop/autonomous_explorer/imx93-frdm-yocto/frdm-imx93`
-(MACHINE=`imx93-frdm`, DISTRO=`imx93-gunbot`). That project produces
-the SDK installer we cross-compile against.
-
-### One-time setup — build the SDK installer
-
-The Yocto project has built the rootfs image
-(`imx93-gunbot-imx93-frdm-*.wic`) but has **not** yet run
-`populate_sdk` — `tmp/deploy/sdk/` does not exist on the dev
-machine. Before R1 starts, the user needs to:
+### One-time setup — build the image + SDK installer
 
 ```bash
-cd ~/Desktop/autonomous_explorer/imx93-frdm-yocto/frdm-imx93
-source setup-environment <build-dir>
-bitbake imx93-gunbot-imx93-frdm -c populate_sdk
+cd ~/Desktop/autonomous_explorer/imx93-frdm-yocto
+source setup-environment frdm-imx93
+bitbake imx93-gunbot
+bitbake imx93-gunbot -c populate_sdk
 ```
 
-This produces `tmp/deploy/sdk/imx93-gunbot-imx93-frdm-x86_64-<timestamp>-toolchain-<version>.sh`.
+This produces `tmp/deploy/sdk/<distro>-<arch>-imx93-gunbot-<machine>-toolchain-<version>.sh`.
+The ROS2 SDK build needs ~15 GB free on top of the existing ~37 GB build dir.
 
 ### One-time setup — install the SDK on the dev machine
 
@@ -132,11 +162,11 @@ ssh root@imx93frdm 'systemctl restart gun_controller.service'
   desired/reported state (`../design.md` §3.2).
 - ~~Local auth for the Manual-mode TCP socket~~ — **decided: WebRTC
   + ES256 controller lease** (`../design.md` §3.3–3.4).
-- **RPMsg endpoint names** — proposed in [`./RPMSG.md`](./RPMSG.md)
-  §3.1 as `turret-ctrl` (host→remote) and `turret-telemetry`
-  (remote→host). Promote these to the canonical
-  [`../IPC.md`](../IPC.md) §Transport so the wire doc stops being
-  silent on the topic.
+- **RPMsg endpoint names** — `turret-ctrl` is live on the M33 (Phase-0
+  echo, 2026-11-28; bind with `driver_override`, see
+  [`../gun_bot/RPMSG.md`](../gun_bot/RPMSG.md) §5). `turret-telemetry`
+  still proposed. Promote to the canonical [`../IPC.md`](../IPC.md)
+  §Transport.
 
 ## Related docs
 

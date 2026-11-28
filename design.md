@@ -94,7 +94,7 @@ The NXP i.MX93 utilizes heterogeneous asymmetric multiprocessing (AMP). The task
 ```
 
 ### 2.2 Edge Arena Server (Phase 6)
-Same Go codebase as the Phase 1 local server (`server/`), with a SQLite repository, room/game service, signaling, local MQTT broker, NTP, and a GPU referee-vision process. Full specification: [`ARENA.md`](./ARENA.md).
+Same Go codebase as the Phase 1 local server (`server/`), with a SQLite repository, room/game service, signaling, local MQTT broker, NTP, and a GPU referee-vision process. **Hardware: NVIDIA Jetson Orin Nano Super** (Yocto image + SDK: `ARENA.md` §13). Full specification: [`ARENA.md`](./ARENA.md).
 
 ---
 

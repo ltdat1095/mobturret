@@ -181,8 +181,8 @@ change** for hits).
 - A Nerf dart moves ~20–30 m/s → ~0.3–0.5 m per frame at 60 fps.
   Likely needs **≥120 fps** global-shutter cameras, or impact
   detection (dart contact/stop) instead of full flight tracking.
-- Edge needs a **GPU** (e.g. Jetson Orin NX or a PC with a discrete
-  GPU). Sizing depends on camera count × fps.
+- Edge needs a **GPU** — **chosen: Jetson Orin Nano Super** (§13).
+  Sizing (camera count × fps) still to be spiked on it.
 - Optional later: an M33-side `MSG_FIRE_DONE` with the actual
   pusher-actuation time, for tighter attribution. Adding a message
   ID needs no `ver` bump (see `IPC.md` §Versioning).
@@ -289,6 +289,18 @@ spectators.
 
 ## 13. Edge server software
 
+**Hardware: NVIDIA Jetson Orin Nano Super** (decided 2026-11-28). Its
+Linux image is a separate Yocto project on the dev machine:
+
+| What | Where |
+|---|---|
+| Yocto tree (`meta-tegra`, `meta-ros`, `meta-perception`) | `~/Desktop/autonomous_explorer/jetson_orin_nano_perception/` |
+| Build | `…/build` (MACHINE=`jetson-orin-super`, DISTRO=`nano-perception`, image `jetson-orin-perception`) |
+| Installed SDK | `/opt/jetson-perception-sdk` (aarch64, gcc 13.4, glibc 2.39, ROS2 Humble FastDDS, CUDA) |
+
+Do not use this SDK for the i.MX93 robot — see
+`gun_bot_controller/CLAUDE.md` § Yocto project.
+
 Built from the same Go codebase as the Phase 1 local server
 (`server/`): same handlers, a **SQLite** repository implementation
 next to the DynamoDB one behind the same interface, plus the
@@ -298,7 +310,7 @@ room/game service, signaling, and the referee-vision process.
 
 ## 14. Open questions
 
-- Edge hardware (GPU class) and referee camera model / fps / count.
+- ~~Edge hardware~~ — Jetson Orin Nano Super (§13). Referee camera model / fps / count still open.
 - Flight-tracking vs impact-detection for darts (spike result).
 - Hit-zone definition on the robot body; HP / scoring rules.
 - Can AI robots use the edge's ground-truth robot poses, or only

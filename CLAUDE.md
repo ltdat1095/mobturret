@@ -28,7 +28,7 @@ Four pillars — robot (A55 + M33), cloud, edge arena server, mobile (see `desig
 | **Edge robot — A55 (Linux)** | `gun_bot_controller/` (planned) | Vision on the Ethos-U65 NPU, RGB-D ingest, 3D vector calc, MQTT control plane (desired/reported), controller-lease enforcement, WebRTC video + control |
 | **Edge robot — M33 (Zephyr)** | `gun_bot/` | Real-time servo + actuator control; consumes A55 commands over RPMsg; last-line safety limits |
 | **Cloud** | `server/` | CloudFormation (`server/aws/`) + Go server / Lambdas (`server/cmd/`) + IoT Core + DynamoDB + S3 + SNS/FCM/APNs; lobby for online play; WebRTC signaling + TURN via Kinesis Video Streams WebRTC (interim) |
-| **Edge arena server** | (Phase 6, not yet a folder) | 2–4 robot PvP: game/referee authority, local broker, signaling, referee-camera hit detection; online or offline — see `ARENA.md` |
+| **Edge arena server** | Jetson Orin Nano Super (Phase 6, not yet a folder) | 2–4 robot PvP: game/referee authority, local broker, signaling, referee-camera hit detection; online or offline — see `ARENA.md` |
 | **Mobile** | `gun_bot_mobile/` (planned) | Flutter app: auth, telemetry dashboard, manual control (WebRTC + dual virtual joystick), media gallery, push alerts, arena rooms (`LAN`/`ONLINE`/`MIXED`) |
 
 Inter-core communication between A55 and M33 uses **RPMsg over
@@ -59,7 +59,7 @@ for the Go handlers).
 | Folder | Status | Role |
 |---|---|---|
 | `gun_bot/` | **Active** | M33 Zephyr firmware — blaster mechanism (servos + trigger + pusher + lock) |
-| `gun_bot_controller/` | Planned (**deferred**) | A55 Linux userland — vision, networking, cloud, video. Deferred until the M33 RPMsg link works |
+| `gun_bot_controller/` | Planned (**deferred**) | A55 Linux userland — vision, networking, cloud, video. M33 RPMsg link works (2026-11-28); A55 toolchain (R0) next |
 | `robot_sim/` | **Active** (Phase 1 M4–M5, P2-M3 mTLS) | **C++ software robot** — same MQTT / WebRTC contract as the real robot; `core/` is reused by the real `cloud_bridge` later |
 | `server/aws/` | **Built, not deployed** (P2-M2) | CloudFormation templates — every AWS resource declared here |
 | `server/gun_bot_server/` | Placeholder | Superseded for now: the Lambdas are `server/cmd/lambda-api` + `lambda-ingest` in the `server/` module (P2-M1) |
@@ -85,11 +85,17 @@ cmake --build --preset=debug
 
 # Deploy to FRDM-iMX93 via Linux remoteproc on the A55:
 # (full workflow in gun_bot/CLAUDE.md)
+
+# ...or one command — build, upload, restart the M33, capture the
+# console, crash-check the A55, probe the RPMsg link:
+gun_bot/tools/m33.sh deploy
 ```
 
 Prereqs: Zephyr SDK 0.17.4, toolchain venv at
 `~/.mcuxpressotools/.mcux-venv-3.12/bin`. See `gun_bot/CLAUDE.md` for
-the full environment and deploy steps.
+the full environment and deploy steps, and
+[`gun_bot/HOW_TO_DEBUG.md`](./gun_bot/HOW_TO_DEBUG.md) §11 for the
+automated deploy loop.
 
 ### Other pillars
 
@@ -127,6 +133,11 @@ Do not redefine the wire format in a subproject. Change the canonical
   controller lease, referee-camera hit detection). Phase 6, but it
   constrains Phase 1–3 design choices.
 - `IPC.md` — A55 ↔ M33 RPMsg wire contract.
+- **External build trees (outside this repo):** robot A55 Yocto at
+  `~/Desktop/autonomous_explorer/imx93-frdm-yocto` (see
+  `gun_bot_controller/CLAUDE.md` § Yocto project); edge-server Jetson
+  Yocto at `~/Desktop/autonomous_explorer/jetson_orin_nano_perception`,
+  SDK `/opt/jetson-perception-sdk` (see `ARENA.md` §13).
 - `contracts/` — robot MQTT payload schemas + REST OpenAPI; the
   shared contract that server, `robot_sim` and app are tested
   against. Validate with `contracts/tools/validate.py` (see its
