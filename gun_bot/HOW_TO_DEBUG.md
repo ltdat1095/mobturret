@@ -67,6 +67,11 @@ rm -rf debug && cmake --preset=debug && cmake --build --preset=debug
 
 ## 3. Deploy via A55 remoteproc
 
+> **Automated:** `gun_bot/tools/m33.sh deploy` runs §2–§5 end to end
+> (build → upload → stop → drain console → start → crash check →
+> capture → probe). See §11. The manual sequence below is the
+> reference for what the script does and why.
+
 The M33 is loaded by A55 Linux via `/sys/class/remoteproc/remoteproc0/`,
 NOT booted standalone. Deploy sequence:
 
@@ -415,3 +420,107 @@ print(total.decode('utf-8', errors='replace'))
    Likely faulted. To rule out a renumbered ID, widen
    `PING_SCAN_ID_MAX` in `src/main.cpp` from `5U` to `253U` and
    re-deploy — still ping-only, no motion.
+
+---
+
+## 11. Automated deploy loop (`gun_bot/tools/m33.sh`)
+
+The manual sequence in §2–§5 is correct but slow, and two of its
+rules are easy to forget under time pressure:
+
+- the console must be **drained** before a restart, otherwise the
+  CH9102 buffer replays the *previous* firmware's output and a dead
+  M33 looks alive (the v22 false positive in
+  [`./RPMSG_BISECT_20260903.md`](./RPMSG_BISECT_20260903.md));
+- the console reader must be started **before** `echo start`, or the
+  boot banner is lost.
+
+`gun_bot/tools/m33.sh` runs the whole cycle in one command and
+enforces both rules:
+
+```bash
+# build + upload + restart + verify -- the RPMsg bisect workhorse
+gun_bot/tools/m33.sh deploy
+
+# same, but re-use the existing ELF and skip the A55 diagnostics
+gun_bot/tools/m33.sh deploy --no-build --no-probe
+
+# restart the M33 with the firmware it is already running
+gun_bot/tools/m33.sh restart
+
+# A55-side diagnostics only, no restart
+gun_bot/tools/m33.sh probe
+
+# board + remoteproc state
+gun_bot/tools/m33.sh status
+
+# boot the known-good ping-only firmware
+gun_bot/tools/m33.sh rollback
+```
+
+What `deploy` does, in order:
+
+1. reachability check (ping + ssh) — fails fast with a hint if the
+   board is off or the A55 wifi is down;
+2. build (`cmake --preset=debug && cmake --build --preset=debug`);
+3. check the ELF has a `.resource_table` section **and** that it sits
+   at `0x2021e000` (the address the A55 DTB points `rsc-table` at) —
+   see [`./RPMSG.md`](./RPMSG.md) §2;
+4. pick the next `v<N>` version number from the firmware already on
+   the board, upload as
+   `/lib/firmware/zephyr_rpmsg_<yyyymmdd>_v<N>[_tag].elf`, and warn
+   if an identical md5 is already there (re-run, not a new build);
+5. stop the M33 (§3b stop-retry loop);
+6. **drain** `/dev/ttyACM1` for 30 s — the stale-buffer rule;
+7. start the console capture **before** the M33 boots;
+8. `echo start`, wait 3 s, read the remoteproc state;
+9. **crash check**: ping the A55 — if it is down, the M33 firmware
+   crashed the SoC, and the script stops with the physical
+   unplug/replug recovery instructions from §6 (it never tries to
+   "fix" it in software);
+10. wait out the 60 s console window (the §5 "verify with a 60 s
+    read" rule) and print the console;
+11. probe the A55 — remoteproc state, `/dev/rpmsg*`, the filtered
+    `dmesg`, and the `helloworld` endpoint test if that binary is
+    present on the board;
+12. write a `summary.txt`.
+
+Per-run artifacts land in `gun_bot/tools/logs/<timestamp>/`
+(`console.log`, `dmesg` inside the probe output, `summary.txt`).
+That directory is gitignored.
+
+Options: `--host IP`, `--tag NAME`, `--no-build`, `--clean`,
+`--console-secs N`, `--drain-secs N`, `--fast` (5 s drain / 15 s
+capture — quick pokes only), `--no-console`, `--no-probe`,
+`--no-helloworld`, `--reboot-a55`. Run `--help` for the full list.
+
+The console reader itself is `gun_bot/tools/m33_console.py` — a thin
+`pyserial` wrapper with `drain` and `capture` sub-commands, usable on
+its own:
+
+```bash
+python3 gun_bot/tools/m33_console.py drain --seconds 30
+python3 gun_bot/tools/m33_console.py capture --seconds 60 --out /tmp/c.log --echo
+```
+
+> The script automates **bring-up and the crash check**. It does not
+> change the safety envelope: before commanding any servo motion,
+> read [`./SERVO_SETUP.md`](./SERVO_SETUP.md) §0.
+
+### 11.1 Offline tests
+
+The deploy flow is covered by tests that need no hardware — a mock
+board (`tests/mock_board.py`) stands in for the A55:
+
+```bash
+gun_bot/tools/tests/run_tests.sh
+```
+
+They check the version numbering, the upload, the remoteproc
+stop/start, the console capture (over a socat pty pair), the A55
+probe, the summary file, the rollback, and — most importantly — the
+**SoC-crash path**: when the wifi drops, the script must stop and ask
+for the physical unplug, never try to recover in software.
+
+The transport is overridable (`M33_SSH`, `M33_SCP`, `M33_PING`), which
+is how the mock is plugged in.

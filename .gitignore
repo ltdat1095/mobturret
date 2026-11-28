@@ -110,6 +110,10 @@ build/
 .flutter-version
 coverage/
 
+# --- M33 deploy-loop artifacts (gun_bot/tools/m33.sh) ---
+# Per-run console captures, dmesg dumps and summaries.  Local only.
+gun_bot/tools/logs/
+
 # --- Python (used by SCServo_Linux + STServo_Python + future scripts) ---
 __pycache__/
 *.py[cod]
