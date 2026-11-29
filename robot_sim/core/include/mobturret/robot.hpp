@@ -72,6 +72,13 @@ class Robot {
   // integrates it; real robot: the track controller).
   bool drive_allowed();
 
+  // Rate aim for rate-driven backends (TurretBackend::supports_rate):
+  // forwards (yaw, pitch) when target_allowed (MANUAL, no e-stop), else
+  // sends (0, 0) — stopping is always allowed. Returns whether it was
+  // allowed.
+  bool rate(double yaw, double pitch);
+  bool rate_capable() const;
+
   // Call periodically (e.g. every 50 ms): fault alerts, telemetry, 1 Hz reported.
   void tick();
 

@@ -114,6 +114,18 @@ Robot::Snapshot Robot::snapshot() {
           rules_.drive_allowed()};
 }
 
+bool Robot::rate(double yaw, double pitch) {
+  std::lock_guard<std::mutex> lk(m_);
+  if (!rules_.target_allowed()) {
+    backend_.set_rate(0, 0);
+    return false;
+  }
+  backend_.set_rate(yaw, pitch);
+  return true;
+}
+
+bool Robot::rate_capable() const { return backend_.supports_rate(); }
+
 bool Robot::drive_allowed() {
   std::lock_guard<std::mutex> lk(m_);
   return rules_.drive_allowed();

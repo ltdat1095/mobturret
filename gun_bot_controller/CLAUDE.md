@@ -184,6 +184,32 @@ devtool deploy-target <pkg> root@<board-ip>   # copies the install tree over SSH
 devtool finish <pkg> meta-planer      # when done; add to IMAGE_INSTALL for the product image
 ```
 
+## Real turret from the app (works since 2026-11-29)
+
+The board runs **`robot_sim` with `--backend rpmsg`**: the same core
+(MQTT control plane, lease, WebRTC data channels) as the simulator, with
+`ipc/rpmsg_turret.cpp` as the `TurretBackend`. The joystick `aim` rates
+go straight to the M33 as `MSG_SET_RATE` (`TurretBackend::supports_rate`
+→ `Robot::rate`, gated by lease + dead-man + MANUAL); the M33 turns them
+into envelope steps (`../gun_bot/IPC.md`). Verified: the app's joystick
+turns servo ID 2 left/right as expected.
+
+```bash
+# cross-compile (plain C++ with the SDK; libdatachannel/CLI11 are fetched)
+. ~/sdk/imx93-gunbot/environment-setup-armv8a-poky-linux
+cmake -S robot_sim -B /tmp/rs_arm -DCMAKE_BUILD_TYPE=Release -DMOBTURRET_ENABLE_VIDEO=OFF -DBUILD_TESTING=OFF
+cmake --build /tmp/rs_arm -j12
+# deploy: binary -> /opt/mobturret/bin, every built *.so* -> /opt/mobturret/lib,
+#         tools/run_robot.sh -> /opt/mobturret/bin
+# one-time on the board: /opt/mobturret/etc/robot.env (ROBOT_ID, MQTT_USERNAME,
+#   MQTT_PASSWORD from `server/cmd/provision`) + lease.pub.pem (server JWT public key)
+ssh root@<board> 'date -u -s @'$(date -u +%s)   # no NTP in the image yet: lease JWTs need the clock
+ssh root@<board> 'BROKER_URL=tcp://<laptop-ip>:<port> nohup /opt/mobturret/bin/run_robot.sh > /tmp/robot.log 2>&1 &'
+```
+
+Gaps: no camera (video off), no trigger (`fire` → REFUSED), yaw only
+(one servo), no NTP, not a systemd service yet.
+
 ## Open questions still to settle
 
 - ~~ROS2 ↔ server protocol~~ — **decided 2026-11-27: MQTT** with

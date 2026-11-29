@@ -34,6 +34,14 @@ class TurretBackend {
   virtual bool fire(uint16_t duration_ms) = 0;  // false if the hardware refused
   virtual void emergency_stop() = 0;
   virtual TurretReading read() = 0;
+
+  // Rate-driven hardware (a wheel-mode servo has no absolute angle): when
+  // supports_rate() is true the RTC bridge sends the joystick `aim` rates
+  // (-1..1, +yaw = right) here instead of integrating them into
+  // set_target() goals. Gated like set_target (Robot::rate). The backend
+  // must stop on its own if calls stop arriving (dead-man).
+  virtual bool supports_rate() const { return false; }
+  virtual void set_rate(double /*yaw*/, double /*pitch*/) {}
 };
 
 }  // namespace mobturret

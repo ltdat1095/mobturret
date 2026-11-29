@@ -24,6 +24,8 @@ struct Options {
   int video_kbps = 1500;
   // Simulated tank arena (needs --rtc): sim/arena/world in, input/fire out.
   bool arena = false;                     // --arena
+  std::string backend = "sim";            // --backend sim|rpmsg (rpmsg = real M33 turret)
+  std::string rpmsg_channel = "turret-ctrl";
   double telemetry_hz = 2.0;
   int32_t slew = 3000;
   int ammo = 12;

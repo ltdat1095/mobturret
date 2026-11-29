@@ -16,6 +16,21 @@ find_package(nlohmann_json REQUIRED)
 find_package(spdlog REQUIRED)
 find_package(OpenSSL REQUIRED)
 
+# CLI11 (header-only): system package if present (apt: libcli11-dev), else
+# fetched -- the i.MX93 Yocto SDK does not ship it.
+find_package(CLI11 QUIET)
+if(NOT CLI11_FOUND)
+  include(FetchContent)
+  FetchContent_Declare(cli11
+    GIT_REPOSITORY https://github.com/CLIUtils/CLI11.git
+    GIT_TAG v2.4.2
+    GIT_SHALLOW TRUE)
+  FetchContent_MakeAvailable(cli11)
+endif()
+
+# Real turret backend (FRDM-iMX93): IPC.md over RPMsg to the M33. Linux only.
+option(MOBTURRET_ENABLE_RPMSG "Build the RPMsg TurretBackend (gun_bot_controller/ipc)" ON)
+
 if(MOBTURRET_ENABLE_VIDEO)
   find_package(PkgConfig)
   if(PkgConfig_FOUND)
@@ -54,6 +69,9 @@ endif()
 add_compile_options(-Wall -Wextra)
 
 add_subdirectory(core)
+if(MOBTURRET_ENABLE_RPMSG AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../gun_bot_controller/ipc ${CMAKE_BINARY_DIR}/rpmsg)
+endif()
 add_subdirectory(sim)
 add_subdirectory(apps/robot_sim)
 add_subdirectory(arena)

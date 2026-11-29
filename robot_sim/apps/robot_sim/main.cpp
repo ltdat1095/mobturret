@@ -28,6 +28,9 @@
 #include "mobturret/sim/sim_camera.hpp"
 #include "mobturret/sim/sim_turret.hpp"
 #include "mobturret/sim/world.hpp"
+#ifdef MOBTURRET_HAVE_RPMSG
+#include "rpmsg_turret.hpp"
+#endif
 
 namespace {
 
@@ -75,6 +78,34 @@ int main(int argc, char** argv) {
   sim_cfg.slew_cdeg_s = o.slew;
   mobturret::sim::SimTurret turret(sim_cfg, steady_ms);
 
+  // --backend rpmsg: the real turret (M33 over RPMsg). The SimTurret above
+  // stays for the console's fault commands; the Robot drives the M33.
+  mobturret::TurretBackend* backend = &turret;
+#ifdef MOBTURRET_HAVE_RPMSG
+  std::unique_ptr<mobturret::RpmsgTurret> hw;
+#endif
+  if (o.backend == "rpmsg") {
+#ifdef MOBTURRET_HAVE_RPMSG
+    mobturret::RpmsgTurretConfig hw_cfg;
+    hw_cfg.channel = o.rpmsg_channel;
+    hw = std::make_unique<mobturret::RpmsgTurret>(hw_cfg);
+    try {
+      hw->open();
+    } catch (const std::exception& e) {
+      spdlog::error("rpmsg backend: {}", e.what());
+      return 1;
+    }
+    backend = hw.get();
+    if (o.video) {
+      spdlog::warn("--backend rpmsg: no camera yet, video off");
+      o.video = false;
+    }
+#else
+    spdlog::error("--backend rpmsg: built without MOBTURRET_ENABLE_RPMSG");
+    return 2;
+#endif
+  }
+
   mobturret::ControlPlane control(cp_cfg);
 
   mobturret::RobotConfig robot_cfg;
@@ -82,7 +113,7 @@ int main(int argc, char** argv) {
   robot_cfg.telemetry_hz = o.telemetry_hz;
   if (o.ammo >= 0) robot_cfg.initial_ammo = static_cast<uint32_t>(o.ammo);
   mobturret::Robot robot(
-      robot_cfg, turret,
+      robot_cfg, *backend,
       [&control](const std::string& sub, const std::string& payload, int qos, bool retain) {
         return control.publish(sub, payload, qos, retain);
       },

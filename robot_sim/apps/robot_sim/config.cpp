@@ -49,6 +49,11 @@ void add_options(CLI::App& app, Options& o) {
       ->envname("VIDEO_FPS")->check(CLI::Range(1, 60))->capture_default_str();
   app.add_option("--video-kbps", o.video_kbps, "Video bitrate (kbit/s)")
       ->envname("VIDEO_KBPS")->check(CLI::Range(100, 20000))->capture_default_str();
+  app.add_option("--backend", o.backend,
+                 "Turret hardware: sim (SimTurret) or rpmsg (real FRDM-iMX93 M33 over RPMsg, run as root)")
+      ->check(CLI::IsMember({"sim", "rpmsg"}))->envname("TURRET_BACKEND")->capture_default_str();
+  app.add_option("--rpmsg-channel", o.rpmsg_channel, "RPMsg channel announced by the M33")
+      ->envname("RPMSG_CHANNEL")->capture_default_str();
   app.add_option("--arena", o.arena,
                  "With --rtc: join the simulated tank arena (arena_sim): drive, arena camera, sim/arena/* topics")
       ->envname("ARENA_ENABLED")->capture_default_str();

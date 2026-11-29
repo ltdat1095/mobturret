@@ -176,6 +176,13 @@ Drive RtcBridge::applied_drive() const {
 }
 
 void RtcBridge::apply_aim(int64_t now) {
+  if (robot_.rate_capable()) {
+    // Real turret (wheel-mode servo): pass the rates straight through,
+    // zero unless the lease is valid and `aim` is fresh (dead-man).
+    const bool alive = lease_valid() && last_aim_ms_ > 0 && now - last_aim_ms_ <= cfg_.deadman_ms;
+    robot_.rate(alive ? yaw_rate_ : 0, alive ? pitch_rate_ : 0);
+    return;
+  }
   if (!lease_valid()) {
     have_goal_ = false;
     return;
