@@ -117,10 +117,12 @@ in [`./INIT_SOURCE_PROBLEM.md`](./INIT_SOURCE_PROBLEM.md) § 2.1 and
 
 | Path | Role |
 |---|---|
-| `m33_firmware/gun_controller/src/main.cpp` | The M33 firmware. `lpuart_clocks_init` SYS_INIT (PRE_KERNEL_1 prio 0) opens the LPUART3 clock root; `loopback_thread` runs the 16-byte loopback test every 1 s and floods PASS/FAIL to `ttyACM1`. |
+| `m33_firmware/gun_controller/src/main.cpp` | Clock-root SYS_INIT (PRE_KERNEL_1 prio 0) for LPUART2/3 + MU1; the **servo thread** (sole owner of LPUART3): PING scan, read-only pre-flight + 1 Hz `SERVO_DIAG`, `SERVO_JOG` and `SET_RATE` motion inside the `SERVO_SETUP.md` §0 envelope. |
+| `m33_firmware/gun_controller/src/ipc.{c,h}` | IPC.md frame layer: CRC, seq, handlers (PING/MODE/CONFIG/ESTOP/HEARTBEAT/JOG/SET_RATE), host watchdog → SAFE. |
+| `m33_firmware/gun_controller/src/rpmsg_hello.c` | OpenAMP remote bring-up (resource table, MU1, vrings), `turret-ctrl` endpoint, 1 Hz `ipc_tick()`. |
 | `m33_firmware/gun_controller/src/servo/` | SCSCL / SCS / SCSerial / SMS_STS protocol library for the SC15 servos. |
-| `m33_firmware/gun_controller/boards/imx93_evk_mimx9352_m33.overlay` | Declares `lpuart3: serial@42570000`, IRQ 68, pinctrl `uart3_default` on `&pinctrl` (NOT at root). Pins: GPIO_IO14 TX, GPIO_IO15 RX. |
-| `m33_firmware/gun_controller/prj.conf` | `CONFIG_SERIAL=y`, `CONFIG_UART_MCUX_LPUART=y`, `CONFIG_PRINTK=y`. |
+| `m33_firmware/gun_controller/boards/imx93_evk_mimx9352_m33.overlay` | LPUART3 servo bus (GPIO_IO14 TX / IO15 RX, 1 Mbaud) + the RPMsg map: MU1 side A ch 1, rsc table 0x2001e000, shm 0xa4000000, DTCM 120 KB (`RPMSG.md` §1). |
+| `m33_firmware/gun_controller/prj.conf` | Serial/LPUART + OpenAMP remote (`OPENAMP_RSC_TABLE`, `COPY_RSC_TABLE`, `MBOX_NXP_IMX_MU`) — see `RPMSG.md` §4. |
 | `m33_firmware/gun_controller/CMakePresets.json` | `debug` and `release` presets; BOARD=`imx93_evk/mimx9352/m33`. |
 | `m33_firmware/gun_controller/mcux_include.json` | `ZEPHYR_BASE` and `ZEPHYR_SDK_INSTALL_DIR` env. (The SDK 0.17.4 value declared here is overridden by CMake auto-selection of SDK 1.0.1 — see [`./INIT_SOURCE_PROBLEM.md`](./INIT_SOURCE_PROBLEM.md) § 3.5.) |
 | `m33_firmware/nxp_zephyr/` | Git submodule → user's MobTurret zephyr fork at `mobturret/m33-lpuart3-clock-and-overlay`. Contains the LPUART3 dtsi, the `IMX_CCM_LPUART{1..8}_CLK` clock cases, and `west.yml` pinning hal_nxp. |
@@ -154,9 +156,10 @@ Build artifacts under `debug/`, `release/`, `build/`, `install/`,
    unplug/replug. There is no software power-cycle.
 6. Before commanding servo motion, read
    [`./SERVO_SETUP.md`](./SERVO_SETUP.md) §0 (safety envelope).
-7. For loopback bring-up: wire GPIO_IO14 ↔ GPIO_IO15 on the FRDM
-   board (a single Dupont jumper) before booting. The M33 will
-   print `LPUART3: loopback OK` to `ttyACM1` once per second.
+7. Talk to the running firmware from the A55 with
+   `gun_bot_controller/tools/ipc_tool.py` (`selftest`, `listen`,
+   `jog`, `rate`); `m33.sh deploy` runs the selftest automatically.
+   Current state and resume steps: `../docs/robot-bringup.md`.
 
 ---
 

@@ -29,10 +29,10 @@ graph LR
         Server["Go HTTP server<br/>Gin + Viper + Zap + Wire<br/>+ gin-contrib/cors + uuid<br/>:8080"]
         Mobile["Flutter app<br/>(Android emulator or device)"]
         Sim["robot_sim (C++)<br/>core/: ControlPlane, DesiredState, Rules<br/>sim/: SimTurret<br/>(stands in for the robot in Phase 1)"]
-        SDK["Yocto SDK installer<br/>/opt/imx93-gunbot-sdk/<br/>(cross-compile toolchain)"]
+        SDK["Yocto SDK<br/>~/sdk/imx93-gunbot/<br/>(cross-compile toolchain)"]
     end
 
-    subgraph FRDM["FRDM-iMX93 (real robot — deferred, PLAN.md R0–R2)"]
+    subgraph FRDM["FRDM-iMX93 (real robot — today runs robot_sim --backend rpmsg, docs/robot-bringup.md; ROS2 nodes below are the planned R1/R2 layout)"]
         direction TB
         subgraph A55["A55 core — Linux<br/>(Yocto image: imx93-gunbot)"]
             direction TB
@@ -56,7 +56,7 @@ graph LR
     Mobile -->|"HTTPS REST<br/>(emulator: 10.0.2.2:8080<br/> device: LAN IP)"| Server
 
     Sim <-->|"MQTT turret/&#123;id&#125;/state/&#123;desired,reported&#125;<br/>telemetry, status (LWT), evt/*<br/>(one outbound connection)"| Broker
-    cb -.->|"same contract as robot_sim<br/>(deferred)"| Broker
+    cb -.->|"same contract as robot_sim<br/>(planned; today robot_sim itself runs on the board)"| Broker
     Server <-->|"MQTT (authority)<br/>pub desired, sub reported/telemetry/status"| Broker
 
     gc <-->|"RPMsg frames<br/>(see IPC.md)<br/>MSG_SET_TARGET, MSG_FIRE, MSG_MODE,<br/>MSG_TELEMETRY, MSG_ACK, MSG_ALERT"| rpmsg

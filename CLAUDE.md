@@ -25,6 +25,7 @@ subproject.
 > - `design.md` — architecture (what the system is)
 > - `ARENA.md` — multi-robot arena design (why Phase 1 already uses MQTT, leases, ES256)
 > - `IPC.md` — A55 ↔ M33 wire contract (how the cores talk)
+> - `docs/robot-bringup.md` — **real-robot state + resume checklist** (board, M33, app → servo)
 > - Subproject `CLAUDE.md` — build & run for the part you're touching
 
 ---
@@ -69,7 +70,7 @@ for the Go handlers).
 | Folder | Status | Role |
 |---|---|---|
 | `gun_bot/` | **Active** | M33 Zephyr firmware — blaster mechanism (servos + trigger + pusher + lock) |
-| `gun_bot_controller/` | Planned (**deferred**) | A55 Linux userland — vision, networking, cloud, video. M33 RPMsg link works (2026-11-28); A55 toolchain (R0) next |
+| `gun_bot_controller/` | **Active** (R0 done) | A55 Linux userland. Today: `ipc/` (RPMsg `TurretBackend`) + `tools/` — the board runs `robot_sim --backend rpmsg` and the app's joystick drives the real servo (2026-11-29, `docs/robot-bringup.md`). Vision, video, ROS2 nodes: planned |
 | `robot_sim/` | **Active** (Phase 1 M4–M5, P2-M3 mTLS) | **C++ software robot** — same MQTT / WebRTC contract as the real robot; `core/` is reused by the real `cloud_bridge` later |
 | `server/aws/` | **Built, not deployed** (P2-M2) | CloudFormation templates — every AWS resource declared here |
 | `server/gun_bot_server/` | Placeholder | Superseded for now: the Lambdas are `server/cmd/lambda-api` + `lambda-ingest` in the `server/` module (P2-M1) |
@@ -77,7 +78,8 @@ for the Go handlers).
 
 Buildable: `gun_bot/`, `server/`, `robot_sim/`, `gun_bot_mobile/`
 (local stack: `docs/run-sheet.md`, check with `scripts/e2e.sh`).
-`gun_bot_controller/` and `server/gun_bot_server/` are placeholders.
+`gun_bot_controller/ipc` builds as part of `robot_sim` (Linux);
+`server/gun_bot_server/` is a placeholder.
 Nothing is deployed to AWS.
 
 ---

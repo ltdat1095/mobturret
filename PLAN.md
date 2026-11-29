@@ -259,13 +259,26 @@ app's 1 s refresh for *seeing* the result).
 **Done when:** `scripts/e2e.sh` is green on CI and the run sheet works
 on a colleague's laptop.
 
-### Deferred — real-robot bring-up (R0–R2)
+### Real-robot bring-up (R0–R2)
 
-**2026-11-28: the M33 RPMsg link works** (`turret-ctrl` echo, verified on
-the board — `gun_bot/RPMSG.md`). R0 (Yocto/ROS2) is the next open
-question: the image on the board ships neither ROS2 nor paho/nlohmann.
-Server, app and contracts don't change: the real robot speaks the
-same contract as `robot_sim`.
+**Status 2026-11-29: the app drives the real servo.** The board runs
+the `robot_sim` core with an RPMsg backend (`robot_sim --backend
+rpmsg`, `gun_bot_controller/ipc/`); the M33 runs IPC v1 with a stepped
+joystick rate mode. Current state, resume checklist and open items:
+**[`docs/robot-bringup.md`](./docs/robot-bringup.md)**. Server, app and
+contracts didn't change: the real robot speaks the same contract as
+`robot_sim`.
+
+- [x] **R-RT — app → real turret** (not in the original plan; replaces
+      R1/R2 as the first real-robot path): `MSG_SET_RATE` on the M33,
+      `TurretBackend::supports_rate` + `RpmsgTurret` on the A55,
+      verified with the app's joystick on servo ID 2 (2026-11-29)
+- [ ] NTP + systemd service for the robot on the board; fire hardware;
+      pitch servo; calibrated continuous motion (`SERVO_SETUP.md` §0.6)
+
+R1/R2 below (ROS2 nodes) are now optional — pick them up only if a ROS2
+graph is wanted on the board (packages via `meta-planer` recipes +
+`devtool`; the SDK cannot build ament packages).
 
 #### R0 — A55 toolchain
 
@@ -278,10 +291,10 @@ same contract as `robot_sim`.
       `meta-ros2-humble` (rclcpp, ros2cli, CycloneDDS + FastDDS). ROS2
       is kept (decision 2026-11-28)
 - [x] Recipes for `paho-mqtt-cpp`, `nlohmann-json`, `spdlog` exist in
-      `meta-oe`; added to `imx93-gunbot.bb` 2026-11-28 (not built yet)
+      `meta-oe`; added to `imx93-gunbot.bb` 2026-11-28, in the image since 2026-11-29
 - [x] Flash the `imx93-gunbot` image — on the **SD card** (2026-11-29;
       eMMC keeps the stock NXP image as recovery, SW1 `1100` = SD);
-      ROS2 Humble runs on the board; RPMsg echo 20/20 with the gunbot DTB
+      ROS2 Humble runs on the board; RPMsg + IPC selftest pass with the gunbot DTB
 - [ ] Empty ROS2 workspace at `gun_bot_controller/ros2_ws/` with
       package skeletons `gun_controller`, `cloud_bridge`
 
@@ -470,8 +483,7 @@ first real deploy.
 
 ## Phase 3 — Real-time manual mode (planned)
 
-> While real-robot bring-up is deferred, everything robot-side below
-> is built **first in `robot_sim`** (`core/RtcSession`, GStreamer
+> Everything robot-side below is built **first in `robot_sim`** (`core/RtcSession`, GStreamer
 > `videotestsrc` with a crosshair overlay instead of the camera +
 > VPU). The A55 then reuses `core/`.
 

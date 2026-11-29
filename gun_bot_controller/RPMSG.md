@@ -7,7 +7,14 @@ Linux userspace: the `remoteproc` boot of the M33, the kernel
 `rpmsg_char` driver, the device-tree regions the kernel hands
 you, and the syscall sequence that opens a working channel.
 
-**Status (2026-09-02): the A55 device tree is fully wired for
+> **Status update 2026-11-29:** the link works and the A55 client
+> exists — `ipc/rpmsg_turret.cpp` (C++) and `tools/ipc_tool.py`. How it
+> binds today: one channel `turret-ctrl`, `rpmsg_char` bound via
+> `driver_override` (`../gun_bot/RPMSG.md` §5). The "ping-only / no
+> resource table" notes below are history; `../gun_bot/RPMSG.md` §8 has
+> the root cause.
+
+**Status (2026-09-02, historical): the A55 device tree is fully wired for
 OpenAMP/RPMsg and the Linux 6.6.36 image includes both
 `imx_rproc` and `imx_rpmsg` drivers.** What is **not** present is
 any A55 userland client (`gun_controller`, `ipc/heartbeat.c`, …)

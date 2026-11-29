@@ -1,9 +1,13 @@
 # gun_bot_controller — A55 Linux subproject
 
-**Status: planned, deferred.** This folder is a placeholder; nothing
-is built yet. Until the M33 RPMsg link works, the robot is simulated
-by [`../robot_sim/`](../robot_sim/CLAUDE.md), whose `core/`
-control-plane library this subproject will reuse (`PLAN.md` R0–R2).
+**Status (2026-11-29): active.** The real turret runs
+[`../robot_sim/`](../robot_sim/CLAUDE.md)'s core on the board with this
+folder's `ipc/` RPMsg backend, and the app drives the servo — see
+"Real turret from the app" below and
+[`../docs/robot-bringup.md`](../docs/robot-bringup.md) (resume
+checklist). Built today: `ipc/` (IPC.md codec + `RpmsgTurret`),
+`tools/ipc_tool.py`, `tools/run_robot.sh`. Vision, video and the ROS2
+nodes are still planned.
 
 The A55 side of the FRDM-iMX93 runs Linux and handles the heavy
 workloads that the deterministic M33 firmware shouldn't touch: vision
@@ -38,7 +42,7 @@ communication.
   Wire format and transport are split into two docs so a wire-format
   change never has to touch the transport doc, and vice versa.
 
-## Planned layout (not yet committed)
+## Planned layout (as built: `ipc/` + `tools/`; the rest is planned)
 
 ```
 gun_bot_controller/
@@ -98,7 +102,7 @@ gun_bot_controller/
 | Boot medium (dev) | **SD card** (`/dev/mmcblk1`, U-Boot `mmc 1`) via `MENDER_*:forcevariable` overrides in `frdm-imx93/conf/local.conf`; eMMC keeps the stock NXP image as recovery. `mender-setup.inc` (eMMC, 25 GB) is the product layout |
 | ATF (dev) | `meta-planer/recipes-bsp/imx-atf`: patches 0001+0002 only, OP-TEE on (NXP default). **Product TODO:** `0003-Add-M33-DID2-in-TRDC_W.patch` and `MACHINE_FEATURES:remove = "optee"` hung BL31 on SD boot (2026-11-29) — kept commented, re-test separately before the `flash_singleboot_m33` build |
 | M33 firmware baked into the image | `meta-planer/recipes-bsp/imx93-gunbot-firmware/files/imx93-m33-fw.elf` |
-| Built image | `frdm-imx93/tmp/deploy/images/imx93-frdm/imx93-gunbot-imx93-frdm.wic` (last built 2026-05-09) |
+| Built image | `frdm-imx93/tmp/deploy/images/imx93-frdm/imx93-gunbot-imx93-frdm.sdimg.zst` (2026-11-29, SD layout + flash_singleboot; this is what is on the board's SD card) |
 | SDK installer | `frdm-imx93/tmp/deploy/sdk/imx93-planer-glibc-x86_64-imx93-gunbot-armv8a-imx93-frdm-toolchain-1.0.sh` (1.4 GB, built 2026-11-29) |
 | SDK installed | `~/sdk/imx93-gunbot` (7.9 GB; `/opt` needs sudo). Env: `. ~/sdk/imx93-gunbot/environment-setup-armv8a-poky-linux` |
 
@@ -106,7 +110,7 @@ The image ships ROS2 Humble (`rclcpp`, `ros2cli`, CycloneDDS + FastDDS),
 `gcc`, and the `rpmsg_char` / `rpmsg_ctrl` modules. `paho-mqtt-cpp`,
 `paho-mqtt-c`, `nlohmann-json`, `spdlog` were added to the recipe on
 2026-11-28 (plus `-dev` packages in `TOOLCHAIN_TARGET_TASK` for the SDK)
-— not in an image yet.
+and are in the 2026-11-29 image/SDK.
 
 **The board runs this image from the SD card** (since 2026-11-29):
 `i.MX03 Planner 1.0`, kernel `…-g15ccf1048117`, ROS2 Humble at
@@ -118,7 +122,7 @@ download; on the switch itself that is positions 1→4 `1100` / `0100` /
 `zstd -dc <img>.sdimg.zst | ssh root@<board> 'dd of=/dev/mmcblk1 bs=4M iflag=fullblock oflag=direct'`
 while booted from eMMC (unmount the auto-mounted `mmcblk1p*` first); a
 bootloader-only update is `dd of=/dev/mmcblk1 bs=1024 seek=32` of
-`imx-boot`. RPMsg verified on this image (echo 20/20).
+`imx-boot`. RPMsg + IPC selftest verified on this image.
 
 **`/opt/jetson-perception-sdk` is NOT this SDK.** It is the Jetson Orin
 edge-server SDK (DISTRO `nano-perception`, CUDA, FastDDS-only ROS2).
@@ -216,11 +220,9 @@ Gaps: no camera (video off), no trigger (`fire` → REFUSED), yaw only
   desired/reported state (`../design.md` §3.2).
 - ~~Local auth for the Manual-mode TCP socket~~ — **decided: WebRTC
   + ES256 controller lease** (`../design.md` §3.3–3.4).
-- **RPMsg endpoint names** — `turret-ctrl` is live on the M33 (Phase-0
-  echo, 2026-11-28; bind with `driver_override`, see
-  [`../gun_bot/RPMSG.md`](../gun_bot/RPMSG.md) §5). `turret-telemetry`
-  still proposed. Promote to the canonical [`../IPC.md`](../IPC.md)
-  §Transport.
+- ~~RPMsg endpoint names~~ — **one channel, `turret-ctrl`**, both
+  directions (in `../IPC.md` §Transport; bind with `driver_override`,
+  `../gun_bot/RPMSG.md` §5). `turret-telemetry` dropped unless needed.
 
 ## Related docs
 

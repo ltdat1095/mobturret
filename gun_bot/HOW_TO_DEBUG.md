@@ -193,7 +193,9 @@ print(total.decode('utf-8', errors='replace'))
 "
 ```
 
-Common boot output (HEAD scan firmware, captured 2026-09-02):
+Common boot output (2026-09-02 scan firmware — historical; today's
+banner is "IPC v1, servo diag + step jog" followed by `[rpmsg]` and
+`[servo]` lines, see `RPMSG.md` §6):
 ```
 ============================================================
  MobTurret M33 firmware — LPUART3 @ 1 Mbaud (ping-only)
@@ -481,8 +483,9 @@ What `deploy` does, in order:
 10. wait out the 60 s console window (the §5 "verify with a 60 s
     read" rule) and print the console;
 11. probe the A55 — remoteproc state, `/dev/rpmsg*`, the filtered
-    `dmesg`, and the `helloworld` endpoint test if that binary is
-    present on the board;
+    `dmesg`, and the **IPC selftest**
+    (`gun_bot_controller/tools/ipc_tool.py selftest`, copied to the
+    board; expect `17/17 PASS`);
 12. write a `summary.txt`.
 
 Per-run artifacts land in `gun_bot/tools/logs/<timestamp>/`
@@ -492,7 +495,9 @@ That directory is gitignored.
 Options: `--host IP`, `--tag NAME`, `--no-build`, `--clean`,
 `--console-secs N`, `--drain-secs N`, `--fast` (5 s drain / 15 s
 capture — quick pokes only), `--no-console`, `--no-probe`,
-`--no-helloworld`, `--reboot-a55`. Run `--help` for the full list.
+`--no-helloworld` (skips the IPC selftest; name kept for the
+tests), `--reboot-a55`. Run `--help` for the full list. The board's
+address is not the script default: use `M33_HOST=192.168.88.79`.
 
 The console reader itself is `gun_bot/tools/m33_console.py` — a thin
 `pyserial` wrapper with `drain` and `capture` sub-commands, usable on

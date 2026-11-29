@@ -8,10 +8,11 @@ the i.MX93 address map, and the Zephyr build flags.
 
 **Status (2026-11-28): RPMsg works.** The M33 publishes the
 `turret-ctrl` channel; the A55 binds `rpmsg_char` to it and gets
-`/dev/rpmsgN`. Phase-0 firmware echoes every message: 100/100
-round-trips verified, ~480 msg/s at 64 B (console `printk` bound),
-link survives repeated remoteproc stop/start. `gun_bot/tools/m33.sh
-deploy` runs a 20-message echo test on every deploy. Root cause of
+`/dev/rpmsgN`. First verified with an echo firmware (100/100
+round-trips, ~480 msg/s at 64 B, survives repeated remoteproc
+stop/start); since 2026-11-29 the channel carries IPC.md frames
+(`src/ipc.c`) and `gun_bot/tools/m33.sh deploy` runs the IPC selftest
+(`gun_bot_controller/tools/ipc_tool.py selftest`) on every deploy. Root cause of
 the v1–v51 failures: §8.
 
 ## Two-doc relationship
@@ -106,8 +107,8 @@ diff against it.
 
 | Endpoint | Name (M33 announces via NS) | Status |
 |---|---|---|
-| ctrl | `"turret-ctrl"` | **Live** — Phase-0 echo; becomes the IPC.md command channel |
-| telemetry | `"turret-telemetry"` | Planned (R1) — or multiplex on `turret-ctrl` |
+| ctrl | `"turret-ctrl"` | **Live** — IPC.md frames, both directions (commands, ACK, alerts, heartbeats, `SERVO_DIAG`) |
+| telemetry | `"turret-telemetry"` | Not used — everything is multiplexed on `turret-ctrl` |
 
 The M33 creates the endpoint with `rpmsg_create_ept()`; the name
 service makes Linux create `virtio0.turret-ctrl.-1.1024`
@@ -137,7 +138,7 @@ channel is recreated and must be re-bound.
 [rpmsg] LINK UP: endpoint turret-ctrl addr=0x400
 ```
 
-and from the A55 test: `/dev/rpmsg0: echo 20/20 PASS`. On the A55,
+and from the A55 test: `selftest: 17/17 PASS`. On the A55,
 `dmesg` shows `virtio_rpmsg_bus virtio0: creating channel turret-ctrl
 addr 0x400`.
 
