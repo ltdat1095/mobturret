@@ -268,16 +268,19 @@ same contract as `robot_sim`.
 
 #### R0 — A55 toolchain
 
-- [ ] Generate the **Yocto SDK** (`bitbake … -c populate_sdk`) and
-      install it (see [`gun_bot_controller/CLAUDE.md`](./gun_bot_controller/CLAUDE.md)
+- [x] Generate the **Yocto SDK** (`bitbake … -c populate_sdk`) and
+      install it — `~/sdk/imx93-gunbot`, 2026-11-29; plain C++
+      (paho/nlohmann/spdlog) cross-compiles; ROS2 packages go through
+      Yocto recipes + `devtool` (SDK lacks ament/rosidl tools; fix later) (see [`gun_bot_controller/CLAUDE.md`](./gun_bot_controller/CLAUDE.md)
       § Yocto project — paths, image contents, what's on the board)
 - [x] Verify the `imx93-gunbot` image ships **ROS2 Humble** — yes,
       `meta-ros2-humble` (rclcpp, ros2cli, CycloneDDS + FastDDS). ROS2
       is kept (decision 2026-11-28)
 - [x] Recipes for `paho-mqtt-cpp`, `nlohmann-json`, `spdlog` exist in
       `meta-oe`; added to `imx93-gunbot.bb` 2026-11-28 (not built yet)
-- [ ] Flash the `imx93-gunbot` image to the board (it runs the stock
-      NXP image today) and re-verify RPMsg with its DTB
+- [x] Flash the `imx93-gunbot` image — on the **SD card** (2026-11-29;
+      eMMC keeps the stock NXP image as recovery, SW1 `1100` = SD);
+      ROS2 Humble runs on the board; RPMsg echo 20/20 with the gunbot DTB
 - [ ] Empty ROS2 workspace at `gun_bot_controller/ros2_ws/` with
       package skeletons `gun_controller`, `cloud_bridge`
 
@@ -339,8 +342,9 @@ driven locally with `ros2 topic pub` for testing.
 
 - [ ] ROS2 package `gun_controller` under `ros2_ws/src/`
       (**Humble Hawksbill**, C++)
-- [ ] Cross-compile against the **Yocto SDK** for the A55 (extract
-      from the sibling Yocto project); deploy binary to FRDM via SSH
+- [ ] Build as a **Yocto recipe in `meta-planer`** (`devtool modify` →
+      `devtool build` → `devtool deploy-target root@<board>`); see
+      `gun_bot_controller/CLAUDE.md` § ROS2 packages
 - [ ] RPMsg client via **kernel `rpmsg_char`** driver (not
       `libopenamp`); see `gun_bot_controller/CLAUDE.md`
 - [ ] Wire up `IPC.md` `MSG_SET_TARGET` / `MSG_FIRE` / `MSG_MODE`

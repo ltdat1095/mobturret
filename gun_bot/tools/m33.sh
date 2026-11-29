@@ -147,7 +147,10 @@ REMOTE
 
 remoteproc_start() {
     local name="$1"
-    ssh_ "echo /lib/firmware/$name > /sys/class/remoteproc/remoteproc0/firmware && \
+    # Bare file name: the kernel's request_firmware() already searches
+    # /lib/firmware. An absolute path only worked on the stock NXP image
+    # (usermode fallback); on the imx93-gunbot image it times out (-110).
+    ssh_ "echo $name > /sys/class/remoteproc/remoteproc0/firmware && \
           echo start > /sys/class/remoteproc/remoteproc0/state"
     sleep 3
     local st

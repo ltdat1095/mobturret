@@ -77,24 +77,30 @@ gun_bot_controller/
 - **Custom msg package:** `gun_msgs` — see
   [`./ros2_ws/src/gun_msgs/`](./ros2_ws/src/gun_msgs/) for the
   schema (Target, Mode, Fire, State, Telemetry, ServoDiag). Locked.
-- **Build:** cross-compile ROS2 nodes on the dev machine against
-  the Yocto SDK; copy the resulting binaries + libs to the FRDM
-  over SSH.
+- **Build (decided 2026-11-28):** ROS2 packages (`gun_msgs`,
+  `gun_controller`, `cloud_bridge`) are **Yocto recipes in
+  `meta-planer`**, developed with `devtool` and pushed to the board with
+  `devtool deploy-target`. The SDK is used for **plain C++** only (no
+  ament/rosidl) — see "Why not colcon + SDK" below. Fixing the SDK for
+  ROS2 is deferred.
 
 ## Yocto project (where things live — as of 2026-11-28)
 
 | What | Where |
 |---|---|
 | Yocto tree (NXP BSP, scarthgap) | `~/Desktop/autonomous_explorer/imx93-frdm-yocto/` |
-| Build dir | `…/imx93-frdm-yocto/frdm-imx93` (MACHINE=`imx93-frdm`, DISTRO=`imx93-gunbot`) |
+| Build dir | `…/imx93-frdm-yocto/frdm-imx93` (MACHINE=`imx93-frdm`, `local.conf` DISTRO=`imx93-gunbot` → `conf/distro/imx93-gunbot.conf`, which itself sets `DISTRO = "imx93-planer"`, so bitbake and SDK file names say `imx93-planer`) |
 | Our layer | `…/imx93-frdm-yocto/sources/meta-planer` (own git repo) |
 | Image recipe | `meta-planer/recipes-core/images/imx93-gunbot.bb` |
 | A55 device tree | `meta-planer/recipes-kernel/linux/files/imx93-gunbot.dts` (includes `imx93-11x11-frdm.dts`; **`&lpuart3` disabled** — the M33 owns the servo bus) |
 | Wifi at boot | `meta-planer/recipes-core/wifi-autoconnect/` → `/etc/wifi/wpa_supplicant.conf` (TDat primary, Ngan Phung backup) |
+| Boot mode (dev) | `conf/machine/imx93-frdm.conf`: `IMXBOOT_TARGETS = "flash_singleboot"` — Linux-only imx-boot, the A55 loads the M33 via remoteproc. `flash_singleboot_m33` only for the product, once the M33 firmware is stable |
+| Boot medium (dev) | **SD card** (`/dev/mmcblk1`, U-Boot `mmc 1`) via `MENDER_*:forcevariable` overrides in `frdm-imx93/conf/local.conf`; eMMC keeps the stock NXP image as recovery. `mender-setup.inc` (eMMC, 25 GB) is the product layout |
+| ATF (dev) | `meta-planer/recipes-bsp/imx-atf`: patches 0001+0002 only, OP-TEE on (NXP default). **Product TODO:** `0003-Add-M33-DID2-in-TRDC_W.patch` and `MACHINE_FEATURES:remove = "optee"` hung BL31 on SD boot (2026-11-29) — kept commented, re-test separately before the `flash_singleboot_m33` build |
 | M33 firmware baked into the image | `meta-planer/recipes-bsp/imx93-gunbot-firmware/files/imx93-m33-fw.elf` |
 | Built image | `frdm-imx93/tmp/deploy/images/imx93-frdm/imx93-gunbot-imx93-frdm.wic` (last built 2026-05-09) |
-| SDK installer | `frdm-imx93/tmp/deploy/sdk/` — **not generated yet** |
-| SDK install target | `/opt/imx93-gunbot-sdk` (planned) |
+| SDK installer | `frdm-imx93/tmp/deploy/sdk/imx93-planer-glibc-x86_64-imx93-gunbot-armv8a-imx93-frdm-toolchain-1.0.sh` (1.4 GB, built 2026-11-29) |
+| SDK installed | `~/sdk/imx93-gunbot` (7.9 GB; `/opt` needs sudo). Env: `. ~/sdk/imx93-gunbot/environment-setup-armv8a-poky-linux` |
 
 The image ships ROS2 Humble (`rclcpp`, `ros2cli`, CycloneDDS + FastDDS),
 `gcc`, and the `rpmsg_char` / `rpmsg_ctrl` modules. `paho-mqtt-cpp`,
@@ -102,12 +108,17 @@ The image ships ROS2 Humble (`rclcpp`, `ros2cli`, CycloneDDS + FastDDS),
 2026-11-28 (plus `-dev` packages in `TOOLCHAIN_TARGET_TASK` for the SDK)
 — not in an image yet.
 
-**The board is not running this image.** As of 2026-11-28 the
-FRDM-iMX93 runs the stock NXP release image (`NXP i.MX Release Distro
-6.6-scarthgap`, kernel `…-gab2a7006a738`): no ROS2, no paho/nlohmann.
-ROS2 work needs the `imx93-gunbot` image flashed first. After a flash,
-`/lib/firmware` test ELFs and `/root/network.sh` are gone — redeploy the
-M33 with `gun_bot/tools/m33.sh deploy` and re-check RPMsg.
+**The board runs this image from the SD card** (since 2026-11-29):
+`i.MX03 Planner 1.0`, kernel `…-g15ccf1048117`, ROS2 Humble at
+`/opt/ros/humble` (`source /opt/ros/humble/setup.sh`), wifi via
+`wifi-autoconnect`. Boot switch SW1 (UM12181 Table 12): `0011` = SD,
+`0010` = eMMC (stock NXP image, kept as recovery), `0001` = USB serial
+download; on the switch itself that is positions 1→4 `1100` / `0100` /
+`1000`. Write a new image with
+`zstd -dc <img>.sdimg.zst | ssh root@<board> 'dd of=/dev/mmcblk1 bs=4M iflag=fullblock oflag=direct'`
+while booted from eMMC (unmount the auto-mounted `mmcblk1p*` first); a
+bootloader-only update is `dd of=/dev/mmcblk1 bs=1024 seek=32` of
+`imx-boot`. RPMsg verified on this image (echo 20/20).
 
 **`/opt/jetson-perception-sdk` is NOT this SDK.** It is the Jetson Orin
 edge-server SDK (DISTRO `nano-perception`, CUDA, FastDDS-only ROS2).
@@ -122,8 +133,8 @@ board over DDS, not for cross-compiling).
 
 ```bash
 cd ~/Desktop/autonomous_explorer/imx93-frdm-yocto
-source setup-environment frdm-imx93
-bitbake imx93-gunbot
+source setup-environment frdm-imx93   # existing build dir: no MACHINE/DISTRO needed
+bitbake imx93-gunbot                  # ~95 tasks after a recipe change; rest from sstate
 bitbake imx93-gunbot -c populate_sdk
 ```
 
@@ -133,27 +144,44 @@ The ROS2 SDK build needs ~15 GB free on top of the existing ~37 GB build dir.
 ### One-time setup — install the SDK on the dev machine
 
 ```bash
-chmod +x <installer>.sh
-./<installer>.sh -y -d /opt/imx93-gunbot-sdk
-# Verify:
-source /opt/imx93-gunbot-sdk/environment-setup-aarch64-poky-linux
-echo $OECORE_NATIVE_SYSROOT   # should print /opt/imx93-gunbot-sdk/sysroots/cortexa55-poky-linux
+<installer>.sh -y -d ~/sdk/imx93-gunbot
+. ~/sdk/imx93-gunbot/environment-setup-armv8a-poky-linux
+echo $OECORE_TARGET_SYSROOT   # ~/sdk/imx93-gunbot/sysroots/armv8a-poky-linux
 ```
 
-### Per-build — cross-compile a ROS2 package
+### Plain C++ with the SDK (works)
+
+Verified 2026-11-29: a CMake project using `find_package(PahoMqttCpp)`,
+`nlohmann_json`, `spdlog` builds to an aarch64 binary. Use this for the
+`robot_sim/core/` reuse and other non-ament code:
 
 ```bash
-# Source the SDK (every fresh shell)
-source /opt/imx93-gunbot-sdk/environment-setup-aarch64-poky-linux
+. ~/sdk/imx93-gunbot/environment-setup-armv8a-poky-linux
+cmake -S . -B build && cmake --build build
+scp build/<bin> root@<board>:/usr/local/bin/
+```
 
-# Build
-cd gun_bot_controller/ros2_ws
-colcon build --packages-select gun_controller \
-  --cmake-args -DCMAKE_TOOLCHAIN_FILE=$OECORE_NATIVE_SYSROOT/usr/lib/aarch64-poky-linux/cmake/OEToolchainConfig.cmake
+### Why not colcon + SDK (for now)
 
-# Deploy
-scp -r install/gun_controller root@imx93frdm:/opt/ros2_ws/
-ssh root@imx93frdm 'systemctl restart gun_controller.service'
+The SDK has the ROS2 headers/libs (`rclcpp-dev`, `std-msgs-dev`,
+`rosidl-default-generators`, …) and a host Python 3.12, but meta-ros
+builds the ament build tools only as `-native` recipes, so the SDK lacks
+`ament_cmake_core`, `ament_cmake_libraries`, `ament_cmake_target_dependencies`,
+the `ament_package` Python module and the rosidl generator toolchain
+(`find_package(ament_cmake)` fails on `ament_cmake_libraries`). Fixing it
+means adding `nativesdk` variants for ~20 ament/rosidl/python recipes —
+deferred.
+
+### ROS2 packages — Yocto recipe + devtool (the path we use)
+
+```bash
+cd ~/Desktop/autonomous_explorer/imx93-frdm-yocto && source setup-environment frdm-imx93
+# one-time: recipe in meta-planer/recipes-ros/<pkg>/<pkg>_git.bb (inherit ros_distro_humble,
+#           ros_component, ros_ament_cmake; SRC_URI -> this repo's gun_bot_controller/ros2_ws/src/<pkg>)
+devtool modify <pkg>                  # workspace points at the source tree
+devtool build <pkg>                   # runs ament/rosidl natively inside Yocto
+devtool deploy-target <pkg> root@<board-ip>   # copies the install tree over SSH
+devtool finish <pkg> meta-planer      # when done; add to IMAGE_INSTALL for the product image
 ```
 
 ## Open questions still to settle
