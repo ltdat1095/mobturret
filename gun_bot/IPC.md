@@ -20,6 +20,7 @@ with `gun_bot_controller/tools/ipc_tool.py selftest` (15/15), run by
 | `PING` → `ACK` + `PONG`, `HEARTBEAT`, `MODE`, `CONFIG`, `EMERGENCY_STOP` | ✅ |
 | `SET_TARGET`, `FIRE` | ⏳ answered `ACK_UNSUPPORTED` (no angle calibration yet) |
 | `SERVO_JOG` (0x0010, bring-up) | ✅ wheel-mode steps inside the `SERVO_SETUP.md` §0 envelope, `MODE_MANUAL` only, ≤ 20 steps per M33 boot, torque off afterwards. `ipc_tool.py jog <id> <±1> <steps>` |
+| `SET_RATE` (0x0011, joystick) | ✅ held \|yaw\| ≥ 0.2 → repeated §0 envelope steps on servo ID 2 (+yaw = right), dead-man 150 ms, no 20-step cap (option (a), 2026-11-29: not calibrated beyond §0), 3 consecutive bus errors / not-stopped / delta / overtemp → stop + torque off + `ALERT_STALL`, latched until `MODE`. ~3.5 steps/s. `ipc_tool.py rate <yaw> <s>` |
 | `SERVO_DIAG` | ✅ 1 Hz per present servo (pos/load/voltage/temp), read-only |
 | `HEARTBEAT` (out), `ALERT_SEQ_GAP`, `ALERT_WATCHDOG` (→ SAFE) | ✅ periodic traffic only while the host is active (rpmsg_char queues unboundedly with no reader) |
 | `TELEMETRY` | ⏳ needs the yaw/pitch mapping |

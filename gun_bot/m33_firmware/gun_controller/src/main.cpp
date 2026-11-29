@@ -427,12 +427,12 @@ static bool read_u16(uint8_t id, uint8_t reg, uint16_t *v, uint8_t *err)
 {
 	uint8_t d[2];
 
-	for (int attempt = 0; attempt < 3; attempt++) {
+	for (int attempt = 0; attempt < 5; attempt++) {
 		if (read_regs(id, reg, 2, d, err)) {
 			*v = (uint16_t)((d[0] << 8) | d[1]);
 			return true;
 		}
-		k_msleep(2);
+		k_msleep(5);
 	}
 	return false;
 }
@@ -593,67 +593,243 @@ static uint8_t run_jog(const struct jog_req *r, uint16_t *detail)
 }
 
 /* ===========================================================================
+ * Joystick rate mode (MSG_SET_RATE, option (a) of 2026-11-29): while a
+ * fresh, non-zero yaw rate is held, drive the yaw servo in discrete
+ * envelope steps (MAX_SAFE_DUR_MS at MAX_SAFE_SPEED, then stop + check).
+ * The 20-step session cap does NOT apply here (it would end a game in
+ * seconds); every other §0 check does. Not calibrated beyond §0: the
+ * step is the verified one, only repeated.
+ * =========================================================================*/
+
+#define YAW_SERVO_ID          2U      /* bench: the only servo, ID 2 */
+#define RATE_DEADBAND         200     /* |yaw| < 0.2 = idle */
+#define RATE_SETTLE_MS        150U    /* after stop, before the first read */
+#define RATE_DRIFT_GAP_MS     50U     /* between the two stop-check reads */
+#define RATE_TORQUE_IDLE_MS   500U    /* torque off after this idle time */
+
+static volatile int16_t rate_yaw;
+static volatile uint32_t rate_ts;
+static volatile bool rate_have;
+
+extern "C" void servo_set_rate(int16_t yaw, int16_t pitch)
+{
+	ARG_UNUSED(pitch);   /* no pitch servo on the bench yet */
+	rate_yaw = yaw;
+	rate_ts = k_uptime_get_32();
+	rate_have = true;
+}
+
+static bool rate_wanted(int8_t *dir)
+{
+	if (!rate_have || ipc_estop_latched() || ipc_mode() != MODE_MANUAL) {
+		return false;
+	}
+	if ((uint32_t)(k_uptime_get_32() - rate_ts) > SET_RATE_DEADMAN_MS) {
+		return false;
+	}
+	int16_t y = rate_yaw;
+
+	if (y > -RATE_DEADBAND && y < RATE_DEADBAND) {
+		return false;
+	}
+	/* dc-control: +yaw = right; observed: jog dir -1 = right. */
+	*dir = (y > 0) ? -1 : 1;
+	return true;
+}
+
+/* One envelope step for rate mode. Returns 0 or a JOG_ABORT_* reason. */
+static uint16_t rate_step(uint8_t id, int8_t dir)
+{
+	uint16_t start, end, end2;
+	uint8_t err = 0;
+
+	if (!read_u16(id, REG_PRESENT_POS, &start, &err)) {
+		return JOG_ABORT_BUS;
+	}
+	if (!set_wheel_speed(id, dir, MAX_SAFE_SPEED)) {
+		stop_servo(id);
+		return JOG_ABORT_BUS;
+	}
+	k_msleep(MAX_SAFE_DUR_MS);
+	bool stopped_cmd = stop_servo(id);
+
+	k_msleep(RATE_SETTLE_MS);
+	bool ok = read_u16(id, REG_PRESENT_POS, &end, &err);
+
+	k_msleep(RATE_DRIFT_GAP_MS);
+	ok = ok && read_u16(id, REG_PRESENT_POS, &end2, &err);
+	if (!stopped_cmd || !ok) {
+		stop_servo(id);
+		return JOG_ABORT_BUS;
+	}
+	int16_t delta = wrap_delta(start, end), drift = wrap_delta(end, end2);
+
+	if (drift > 2 || drift < -2) {
+		stop_servo(id);
+		return JOG_ABORT_NOT_STOPPED;
+	}
+	if (delta > MAX_DELTA_PER_STEP_RAW || delta < -MAX_DELTA_PER_STEP_RAW) {
+		return JOG_ABORT_DELTA;
+	}
+	/* "stuck" only outside the pot dead zone (position pins at 0). */
+	if (delta == 0 && start != 0U && end != 0U) {
+		return JOG_ABORT_NO_MOTION;
+	}
+	if (err & SERVO_ERR_FATAL) {
+		return JOG_ABORT_OVERTEMP;
+	}
+	return 0;
+}
+
+/* ===========================================================================
  * Servo thread (sole owner of LPUART3): every 5 s re-scan IDs 1..5 with
  * PING; every 1 s read diagnostics of the present IDs and publish
  * MSG_SERVO_DIAG to the A55. Read-only: no torque/position/speed writes.
  * =========================================================================*/
 
+static void publish_diag(uint8_t present, bool log)
+{
+	for (uint8_t id = PING_SCAN_ID_MIN; id <= PING_SCAN_ID_MAX; id++) {
+		if (!(present & (1U << id))) {
+			continue;
+		}
+		struct servo_diag dg;
+
+		if (!read_diag(id, &dg)) {
+			printk("[servo] id=%u diag read failed\n", id);
+			continue;
+		}
+		if (log) {
+			printk("[servo] id=%u pos=%u speed=%u load=%u %u.%uV %uC err=0x%02x\n",
+			       id, dg.pos, dg.speed, dg.load, dg.volt_dv / 10U,
+			       dg.volt_dv % 10U, dg.temp_c, dg.err);
+		}
+		ipc_send_servo_diag(id, dg.pos, dg.load,
+				    (uint16_t)(dg.volt_dv * 100U), (int8_t)dg.temp_c);
+	}
+}
+
+static uint8_t scan_servos(uint8_t present)
+{
+	uint8_t found = 0U;
+
+	for (uint8_t id = PING_SCAN_ID_MIN; id <= PING_SCAN_ID_MAX; id++) {
+		uint8_t resp_id = 0U;
+
+		if (run_ping_test(id, &resp_id)) {
+			found |= (uint8_t)(1U << id);
+		}
+	}
+	if (found != present) {
+		printk("[servo] present ids mask 0x%02x -> 0x%02x\n", present, found);
+		for (uint8_t id = PING_SCAN_ID_MIN; id <= PING_SCAN_ID_MAX; id++) {
+			if ((found & ~present) & (1U << id)) {
+				preflight_dump(id);
+			}
+		}
+	}
+	return found;
+}
+
 void servo_thread(void)
 {
-	uint32_t tick = 0U;
 	uint8_t present = 0U;   /* bit N = ID N answered the last scan */
+	uint32_t next_diag = 0U, next_scan = 0U, diag_count = 0U;
+	bool torque_on = false, rate_fault = false;
+	uint32_t last_step_ms = 0U, rate_steps = 0U, bus_errs = 0U;
 
 	while (true) {
-		if (tick % 5U == 0U) {
-			uint8_t found = 0U;
+		const uint32_t now = k_uptime_get_32();
+		int8_t dir = 0;
 
-			for (uint8_t id = PING_SCAN_ID_MIN; id <= PING_SCAN_ID_MAX;
-			     id++) {
-				uint8_t resp_id = 0U;
+		/* a new MODE (anything but MANUAL in between) clears a rate fault */
+		if (rate_fault && ipc_mode() != MODE_MANUAL) {
+			rate_fault = false;
+			rate_have = false;
+		}
 
-				if (run_ping_test(id, &resp_id)) {
-					found |= (uint8_t)(1U << id);
+		if (!rate_fault && (present & (1U << YAW_SERVO_ID)) && rate_wanted(&dir)) {
+			if (!torque_on) {
+				const uint8_t on = 1;
+
+				torque_on = write_regs(YAW_SERVO_ID, REG_TORQUE_ENABLE, &on, 1);
+				printk("[rate] torque on (%s)\n", torque_on ? "ok" : "FAILED");
+				if (!torque_on) {
+					rate_fault = true;
+					ipc_send_alert(ALERT_STALL, YAW_SERVO_ID);
+					continue;
 				}
 			}
-			if (found != present) {
-				printk("[servo] present ids mask 0x%02x -> 0x%02x\n",
-				       present, found);
-				for (uint8_t id = PING_SCAN_ID_MIN;
-				     id <= PING_SCAN_ID_MAX; id++) {
-					if ((found & ~present) & (1U << id)) {
-						preflight_dump(id);
+			uint16_t why = rate_step(YAW_SERVO_ID, dir);
+
+			rate_steps++;
+			last_step_ms = k_uptime_get_32();
+			/* §0.3 #5 while the stick is held (diag is skipped then) */
+			if (!why && rate_steps % 5U == 0U) {
+				struct servo_diag dg;
+
+				if (!read_diag(YAW_SERVO_ID, &dg)) {
+					why = JOG_ABORT_BUS;
+				} else {
+					ipc_send_servo_diag(YAW_SERVO_ID, dg.pos, dg.load,
+							    (uint16_t)(dg.volt_dv * 100U),
+							    (int8_t)dg.temp_c);
+					if (dg.temp_c > MAX_SAFE_TEMP_C) {
+						why = JOG_ABORT_OVERTEMP;
 					}
 				}
 			}
-			present = found;
+			/* A single dropped read on the polled bus is not a fault in
+			 * rate mode (stop was already sent); 3 in a row is. */
+			if (why == JOG_ABORT_BUS) {
+				stop_servo(YAW_SERVO_ID);
+				if (++bus_errs < 3U) {
+					printk("[rate] bus error %u/3 (stopped, continuing)\n",
+					       (unsigned)bus_errs);
+					continue;
+				}
+			} else if (!why) {
+				bus_errs = 0U;
+			}
+			if (why) {
+				bus_errs = 0U;
+				stop_servo(YAW_SERVO_ID);
+				const uint8_t off = 0;
+
+				(void)write_regs(YAW_SERVO_ID, REG_TORQUE_ENABLE, &off, 1);
+				torque_on = false;
+				rate_fault = true;
+				printk("[rate] ABORT reason=%u after %u steps -> latched until next MODE\n",
+				       why, (unsigned)rate_steps);
+				ipc_send_alert(ALERT_STALL, ((uint32_t)why << 8) | YAW_SERVO_ID);
+			}
+			continue;   /* keep stepping while the stick is held */
 		}
 
-		for (uint8_t id = PING_SCAN_ID_MIN; id <= PING_SCAN_ID_MAX; id++) {
-			if (!(present & (1U << id))) {
-				continue;
-			}
-			struct servo_diag dg;
+		if (torque_on && (uint32_t)(now - last_step_ms) > RATE_TORQUE_IDLE_MS) {
+			stop_servo(YAW_SERVO_ID);
+			const uint8_t off = 0;
 
-			if (!read_diag(id, &dg)) {
-				printk("[servo] id=%u diag read failed\n", id);
-				continue;
-			}
-			if (tick % 5U == 0U) {
-				printk("[servo] id=%u pos=%u speed=%u load=%u %u.%uV %uC err=0x%02x\n",
-				       id, dg.pos, dg.speed, dg.load,
-				       dg.volt_dv / 10U, dg.volt_dv % 10U,
-				       dg.temp_c, dg.err);
-			}
-			ipc_send_servo_diag(id, dg.pos, dg.load,
-					    (uint16_t)(dg.volt_dv * 100U),
-					    (int8_t)dg.temp_c);
+			(void)write_regs(YAW_SERVO_ID, REG_TORQUE_ENABLE, &off, 1);
+			torque_on = false;
+			printk("[rate] idle -> torque off (%u steps)\n", (unsigned)rate_steps);
+			rate_steps = 0U;
+			bus_errs = 0U;
 		}
 
-		tick++;
+		if ((int32_t)(now - next_scan) >= 0) {
+			present = scan_servos(present);
+			next_scan = now + 5000U;
+		}
+		if ((int32_t)(now - next_diag) >= 0) {
+			publish_diag(present, diag_count % 5U == 0U);
+			diag_count++;
+			next_diag = now + 1000U;
+		}
 
 		struct jog_req req;
 
-		if (k_msgq_get(&jog_q, &req, K_SECONDS(1)) == 0) {
+		if (!torque_on && k_msgq_get(&jog_q, &req, K_NO_WAIT) == 0) {
 			uint16_t detail = 0;
 			uint8_t st;
 
@@ -665,6 +841,7 @@ void servo_thread(void)
 			}
 			ipc_send_ack(MSG_SERVO_JOG, st, detail);
 		}
+		k_msleep(20);
 	}
 }
 

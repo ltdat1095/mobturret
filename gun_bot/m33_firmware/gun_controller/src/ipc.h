@@ -42,6 +42,11 @@ extern "C" {
  * reserved (u8). Executes the SERVO_SETUP.md §0.2 step protocol; MSG_ACK
  * when done (ACK_FAULT detail = JOG_ABORT_* on abort). */
 #define MSG_SERVO_JOG       0x0010U
+/* Joystick rate (dc-control `aim`): yaw (i16), pitch (i16), each
+ * -1000..1000 = -1..+1 (+yaw = right). No ACK expected (sent at ~20 Hz).
+ * Dead-man: the M33 stops when no SET_RATE arrives for SET_RATE_DEADMAN_MS. */
+#define MSG_SET_RATE        0x0011U
+#define SET_RATE_DEADMAN_MS 150U
 
 /* M33 -> A55 */
 #define MSG_TELEMETRY       0x0081U
@@ -104,6 +109,10 @@ void ipc_send_servo_diag(uint8_t servo_id, uint16_t pos, uint16_t load,
 #define JOG_ABORT_QUEUE_FULL  8U
 
 void ipc_send_ack(uint16_t orig_id, uint8_t status, uint16_t detail);
+void ipc_send_alert(uint16_t code, uint32_t param);
+
+/* Provided by the servo thread (main.cpp). */
+void servo_set_rate(int16_t yaw, int16_t pitch);
 
 /* Provided by the servo thread (main.cpp). Returns false if busy. */
 bool servo_request_jog(uint8_t servo_id, int8_t dir, uint8_t steps);

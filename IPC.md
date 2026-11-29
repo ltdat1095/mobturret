@@ -65,6 +65,7 @@ never sends IDs < 0x0080. This lets a receiver sanity-check direction.
 | `0x0005` | `MSG_CONFIG` | flags (u32): bit 0 = video_capture_enabled, bits 1–31 reserved |
 | `0x0006` | `MSG_EMERGENCY_STOP` | empty (always FLAG_ACK) |
 | `0x0007` | `MSG_PING` | empty (always FLAG_ACK) |
+| `0x0011` | `MSG_SET_RATE` | yaw (i16), pitch (i16), each −1000..1000 = −1..+1 (+yaw = right), the data-channel `aim` vector. Sent at ~20 Hz, no `FLAG_ACK` normally. Requires `MODE_MANUAL` (else `ACK_BUSY` when `FLAG_ACK`). **Dead-man 150 ms**: no fresh frame → the M33 stops. Out of range → `ACK_BAD_PAYLOAD`. The M33 turns a held rate into envelope steps (`gun_bot/SERVO_SETUP.md` §0) and raises `ALERT_STALL` (`param` = reason << 8 \| servo_id) on an abort, latched until the next `MSG_MODE` |
 | `0x0010` | `MSG_SERVO_JOG` | servo_id (u8), dir (i8: +1/−1), steps (u8, 1..20), reserved (u8). **Bring-up only.** Requires `MODE_MANUAL`; the M33 runs the `gun_bot/SERVO_SETUP.md` §0.2 step protocol and replies `MSG_ACK` when done (`ACK_FAULT`, `detail` = abort reason: 1 bus, 2 not stopped, 3 no motion, 4 delta, 5 overtemp, 6 session cap, 7 interrupted; `ACK_BUSY` detail 7 if not in MANUAL / e-stopped) |
 
 ### M33 → A55 (`MSG_*_REMOTE_TO_HOST`)

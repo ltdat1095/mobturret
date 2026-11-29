@@ -120,7 +120,7 @@ void ipc_send_ack(uint16_t orig_id, uint8_t status, uint16_t detail)
 	(void)send_msg(MSG_ACK, p, sizeof(p));
 }
 
-static void send_alert(uint16_t code, uint32_t param)
+void ipc_send_alert(uint16_t code, uint32_t param)
 {
 	uint8_t p[6];
 
@@ -150,6 +150,7 @@ static int expected_len(uint16_t id)
 	case MSG_EMERGENCY_STOP: return 0;
 	case MSG_PING:           return 0;
 	case MSG_SERVO_JOG:      return 4;
+	case MSG_SET_RATE:       return 4;
 	default:                 return -1;
 	}
 }
@@ -184,7 +185,7 @@ void ipc_on_rx(const uint8_t *buf, size_t len)
 	watchdog_fired = false;
 
 	if (have_rx_seq && seq != last_rx_seq + 1U && seq > last_rx_seq) {
-		send_alert(ALERT_SEQ_GAP, last_rx_seq);
+		ipc_send_alert(ALERT_SEQ_GAP, last_rx_seq);
 	}
 	last_rx_seq = seq;
 	have_rx_seq = true;
@@ -236,6 +237,22 @@ void ipc_on_rx(const uint8_t *buf, size_t len)
 		printk("[ipc] EMERGENCY STOP latched\n");
 		reply(flags | IPC_FLAG_ACK, id, ACK_OK, 0);
 		break;
+	case MSG_SET_RATE: {
+		int16_t yaw = (int16_t)get16(p), pitch = (int16_t)get16(p + 2);
+
+		if (yaw < -1000 || yaw > 1000 || pitch < -1000 || pitch > 1000) {
+			reply(flags | IPC_FLAG_ACK, id, ACK_BAD_PAYLOAD,
+			      IPC_HEADER_LEN + ((yaw < -1000 || yaw > 1000) ? 0 : 2));
+			break;
+		}
+		if (estop_latched || mode != MODE_MANUAL) {
+			reply(flags, id, ACK_BUSY, JOG_ABORT_INTERRUPTED);
+			break;
+		}
+		servo_set_rate(yaw, pitch);
+		reply(flags, id, ACK_OK, 0);
+		break;
+	}
 	case MSG_SERVO_JOG:
 		/* Validation here; the servo thread replies MSG_ACK when done. */
 		if (estop_latched || mode != MODE_MANUAL) {
@@ -294,7 +311,7 @@ void ipc_tick(uint32_t now_ms)
 		mode = MODE_SAFE;
 		printk("[ipc] watchdog: no host frame for %u ms -> SAFE\n",
 		       (unsigned)(now_ms - last_rx_ms));
-		send_alert(ALERT_WATCHDOG, now_ms - last_rx_ms);
+		ipc_send_alert(ALERT_WATCHDOG, now_ms - last_rx_ms);
 	}
 }
 

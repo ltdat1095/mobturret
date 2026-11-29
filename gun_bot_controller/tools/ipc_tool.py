@@ -8,6 +8,7 @@ M33's "turret-ctrl" RPMsg channel if needed and talks IPC.md frames.
   ipc_tool.py mode safe|manual|auto
   ipc_tool.py estop
   ipc_tool.py jog <id> <+1|-1> <steps>   # MOVES THE SERVO (bring-up, MSG_SERVO_JOG)
+  ipc_tool.py rate <yaw -1..1> <seconds> # MOVES THE SERVO: joystick-style MSG_SET_RATE @ 20 Hz
   ipc_tool.py listen [seconds]     # send heartbeats, print every inbound frame
   ipc_tool.py selftest             # protocol checks; exit 0 = PASS
 
@@ -28,7 +29,7 @@ HDR = struct.Struct("<HBBHHI")  # msg_id, ver, flags, length, reserved, seq
 MSG = {
     "SET_TARGET": 0x0001, "FIRE": 0x0002, "MODE": 0x0003, "HEARTBEAT": 0x0004,
     "CONFIG": 0x0005, "EMERGENCY_STOP": 0x0006, "PING": 0x0007,
-    "SERVO_JOG": 0x0010,
+    "SERVO_JOG": 0x0010, "SET_RATE": 0x0011,
     "TELEMETRY": 0x0081, "ACK": 0x0082, "ALERT": 0x0083, "PONG": 0x0084,
     "SERVO_DIAG": 0x0085,
 }
@@ -214,6 +215,35 @@ def cmd_jog(link, sid, direction, steps):
         print("mode -> SAFE")
 
 
+def cmd_rate(link, yaw, seconds):
+    """Joystick emulation: MANUAL, MSG_SET_RATE at 20 Hz (+ heartbeats) for
+    `seconds`, then rate 0 and SAFE -- always."""
+    y = max(-1000, min(1000, int(round(yaw * 1000))))
+    try:
+        link.send("MODE", bytes([MODES["manual"], 0, 0, 0]), flags=FLAG_ACK)
+        ack, _ = link.wait_for("ACK", 1.0, ack_for("MODE"))
+        if not ack or ack[4][2] != 0:
+            print("MODE manual not acknowledged")
+            return 1
+        end = time.time() + seconds
+        next_hb = 0.0
+        while time.time() < end:
+            link.send("SET_RATE", struct.pack("<hh", y, 0))
+            if time.time() >= next_hb:
+                link.send("HEARTBEAT")
+                next_hb = time.time() + 0.5
+            for f in link.recv(0.05):
+                if f[0] in (MSG["ALERT"], MSG["SERVO_DIAG"]) or \
+                        (f[0] == MSG["ACK"] and f[4][2] != 0):
+                    print(describe(f[0], f[3], f[4]))
+        return 0
+    finally:
+        link.send("SET_RATE", struct.pack("<hh", 0, 0))
+        link.send("MODE", bytes([MODES["safe"], 0, 0, 0]), flags=FLAG_ACK)
+        link.wait_for("ACK", 1.0, ack_for("MODE"))
+        print("rate -> 0, mode -> SAFE")
+
+
 def cmd_selftest(link):
     results = []
 
@@ -252,6 +282,14 @@ def cmd_selftest(link):
     ack, _ = link.wait_for("ACK", 1.0, ack_for("SERVO_JOG"))
     check("SERVO_JOG in SAFE -> ACK(BUSY, INTERRUPTED), no motion",
           bool(ack) and ack[4][2] == 1 and struct.unpack_from("<H", ack[4], 3)[0] == 7)
+
+    link.send("SET_RATE", struct.pack("<hh", 500, 0), flags=FLAG_ACK)
+    ack, _ = link.wait_for("ACK", 1.0, ack_for("SET_RATE"))
+    check("SET_RATE in SAFE -> ACK(BUSY), no motion", bool(ack) and ack[4][2] == 1)
+
+    link.send("SET_RATE", struct.pack("<hh", 1500, 0), flags=FLAG_ACK)
+    ack, _ = link.wait_for("ACK", 1.0, ack_for("SET_RATE"))
+    check("SET_RATE yaw=1.5 -> ACK(BAD_PAYLOAD)", bool(ack) and ack[4][2] == 2)
 
     link.send(0x0042, flags=FLAG_ACK)
     ack, _ = link.wait_for("ACK", 1.0, lambda f: struct.unpack_from("<H", f[4])[0] == 0x42)
@@ -337,6 +375,11 @@ def main(argv):
             print("usage: jog <id> <+1|-1> <steps>")
             return 2
         return cmd_jog(link, int(argv[1]), int(argv[2]), int(argv[3]))
+    elif cmd == "rate":
+        if len(argv) != 3:
+            print("usage: rate <yaw -1..1> <seconds>")
+            return 2
+        return cmd_rate(link, float(argv[1]), float(argv[2]))
     elif cmd == "listen":
         cmd_listen(link, float(argv[1]) if len(argv) > 1 else 10.0)
     elif cmd == "selftest":
