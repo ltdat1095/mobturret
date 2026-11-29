@@ -15,6 +15,15 @@ struct Options {
   std::string robot_id, broker = "tcp://localhost:1883", username, password;
   std::string ca_file, cert_file, key_file;
   std::string faults, log_level = "info";
+  // Real-time plane (design.md §3.3-§3.4).
+  bool rtc = false;                       // --rtc: run the WebRTC session
+  std::string lease_pubkey;              // issuer public key (PEM) for lease verification
+  // Video track (needs --rtc): H.264 from the sim camera.
+  bool video = true;                      // --video
+  int video_fps = 30;
+  int video_kbps = 1500;
+  // Simulated tank arena (needs --rtc): sim/arena/world in, input/fire out.
+  bool arena = false;                     // --arena
   double telemetry_hz = 2.0;
   int32_t slew = 3000;
   int ammo = 12;

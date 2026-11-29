@@ -7,16 +7,57 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(CTest)
 
+option(MOBTURRET_ENABLE_RTC "Build the real-time plane (WebRTC data channels + controller lease)" ON)
+option(MOBTURRET_ENABLE_VIDEO "Build the H.264 video track (libx264); OFF or x264 missing = no video" ON)
+
 find_package(Threads REQUIRED)
 find_package(PahoMqttCpp REQUIRED)
 find_package(nlohmann_json REQUIRED)
 find_package(spdlog REQUIRED)
+find_package(OpenSSL REQUIRED)
+
+if(MOBTURRET_ENABLE_VIDEO)
+  find_package(PkgConfig)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(X264 IMPORTED_TARGET x264)
+  endif()
+  if(NOT X264_FOUND)
+    message(WARNING "libx264 not found (apt: libx264-dev): building without video")
+    set(MOBTURRET_ENABLE_VIDEO OFF)
+  endif()
+endif()
+
+if(MOBTURRET_ENABLE_RTC)
+  # libdatachannel: a small, provider-agnostic WebRTC stack (MPL-2.0). Its
+  # PeerConnection is independent of any signalling provider, so the
+  # "SignalingClient" swap (design.md §3.4.2) does not touch this code.
+  include(FetchContent)
+  set(USE_NICE FALSE CACHE BOOL "" FORCE)
+  set(USE_JUICE TRUE CACHE BOOL "" FORCE)
+  set(USE_OPENSSL TRUE CACHE BOOL "" FORCE)
+  set(NO_EXAMPLES TRUE CACHE BOOL "" FORCE)
+  set(NO_TESTS TRUE CACHE BOOL "" FORCE)
+  # libsrtp (a libdatachannel dependency) would add its own tests to ctest.
+  set(TEST_APPS OFF CACHE BOOL "" FORCE)
+  set(LIBSRTP_TEST_APPS OFF CACHE BOOL "" FORCE)
+  if(DEFINED LIBDATACHANNEL_SOURCE_DIR)
+    add_subdirectory(${LIBDATACHANNEL_SOURCE_DIR} ${CMAKE_BINARY_DIR}/libdatachannel)
+  else()
+    FetchContent_Declare(libdatachannel
+      GIT_REPOSITORY https://github.com/paullouisageneau/libdatachannel.git
+      GIT_TAG v0.24.8
+      GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(libdatachannel)
+  endif()
+endif()
 
 add_compile_options(-Wall -Wextra)
 
 add_subdirectory(core)
 add_subdirectory(sim)
 add_subdirectory(apps/robot_sim)
+add_subdirectory(arena)
+add_subdirectory(apps/arena_sim)
 
 if(BUILD_TESTING)
   find_package(GTest REQUIRED)

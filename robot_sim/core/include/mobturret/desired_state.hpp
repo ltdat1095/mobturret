@@ -14,6 +14,7 @@ struct Rules {
   bool ammo_specified = false;      // rules.ammo_left present in the document
   std::optional<uint32_t> ammo_left;  // nullopt = unlimited (when specified)
   std::optional<std::string> match_phase;  // nullopt = null / absent (standalone)
+  std::optional<uint32_t> hp;              // nullopt = null / absent (no match)
   bool no_fire_on_human = false;
 };
 

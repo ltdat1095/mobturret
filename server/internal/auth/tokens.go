@@ -82,13 +82,20 @@ type Tokens struct {
 
 func NewTokens(key *ecdsa.PrivateKey, issuer string, ttl time.Duration) *Tokens {
 	x, y := coords(&key.PublicKey)
-	// RFC 7638 thumbprint: SHA-256 over the required members in lexical order.
-	sum := sha256.Sum256(fmt.Appendf(nil, `{"crv":"P-256","kty":"EC","x":"%s","y":"%s"}`, x, y))
-	kid := base64.RawURLEncoding.EncodeToString(sum[:])
+	kid := Thumbprint(&key.PublicKey)
 	return &Tokens{
 		key: key, kid: kid, issuer: issuer, ttl: ttl, now: time.Now,
 		jwk: map[string]string{"kty": "EC", "crv": "P-256", "x": x, "y": y, "kid": kid, "alg": "ES256", "use": "sig"},
 	}
+}
+
+// Thumbprint is the RFC 7638 JWK thumbprint of a P-256 key: the "kid" of
+// every token this server signs (user JWTs and controller leases alike).
+func Thumbprint(pub *ecdsa.PublicKey) string {
+	x, y := coords(pub)
+	// SHA-256 over the required members in lexical order.
+	sum := sha256.Sum256(fmt.Appendf(nil, `{"crv":"P-256","kty":"EC","x":"%s","y":"%s"}`, x, y))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 func coords(pub *ecdsa.PublicKey) (x, y string) {

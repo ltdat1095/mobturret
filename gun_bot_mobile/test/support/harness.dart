@@ -29,3 +29,14 @@ const robotA = '3f2b8c1e-9a4d-4c6b-8e2f-1a2b3c4d5e6f';
 const robotB = '9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d';
 const claimA = 'CLAIM-AAAA-1111';
 const claimB = 'CLAIM-BBBB-2222';
+
+const testUserId = '00000000-0000-4000-8000-000000000001';
+const testToken = 'jwt-test';
+
+/// A signed-in user: the fake knows the token and secure storage holds it,
+/// so `authProvider` restores the session on first read.
+void signIn(FakeApi fake) {
+  fake.users['t@example.com'] = (userId: testUserId, password: 'password1');
+  fake.tokens[testToken] = testUserId;
+  resetSecureStorage({'auth_token': testToken});
+}

@@ -30,8 +30,10 @@ import (
 	"mobturret/server/internal/contracttest"
 	"mobturret/server/internal/db"
 	"mobturret/server/internal/handlers"
+	"mobturret/server/internal/lease"
 	"mobturret/server/internal/mosquitto"
 	"mobturret/server/internal/mqtt"
+	"mobturret/server/internal/rtc"
 	"mobturret/server/internal/turrets"
 	appwire "mobturret/server/internal/wire"
 )
@@ -88,7 +90,9 @@ func setup(t *testing.T) *env {
 	}
 	t.Cleanup(mq.Close)
 
-	srv := httptest.NewServer(appwire.NewEngine(cfg, log, handlers.New(repo, tokens, svc)))
+	leases := lease.NewIssuer(key, cfg.RTCLeaseIssuer, cfg.RTCLeaseTTL)
+	rtcSvc := rtc.New(svc, leases, mq, log)
+	srv := httptest.NewServer(appwire.NewEngine(cfg, log, handlers.New(repo, tokens, svc, rtcSvc, nil)))
 	t.Cleanup(srv.Close)
 	return &env{t: t, cfg: cfg, repo: repo, svc: svc, mq: mq, srv: srv, ct: ct, log: log}
 }

@@ -17,12 +17,16 @@ import (
 	"mobturret/server/internal/contracttest"
 	"mobturret/server/internal/db/memdb"
 	"mobturret/server/internal/handlers"
+	"mobturret/server/internal/lease"
 	"mobturret/server/internal/payload"
+	"mobturret/server/internal/rtc"
 	"mobturret/server/internal/turrets"
 	appwire "mobturret/server/internal/wire"
 )
 
 type fakePub struct{ got []payload.Desired }
+
+func (p *fakePub) PublishSignal(_ context.Context, _ string, _ []byte) error { return nil }
 
 func (p *fakePub) PublishDesired(_ context.Context, _ string, d payload.Desired) error {
 	p.got = append(p.got, d)
@@ -60,7 +64,9 @@ func TestRecordedEvents(t *testing.T) {
 	pub := &fakePub{}
 	svc := turrets.NewService(repo, pub, zap.NewNop())
 	cfg := config.Config{CORSAllowOrigins: []string{"http://localhost:5173"}}
-	h := handler(appwire.NewEngine(cfg, zap.NewNop(), handlers.New(repo, tokens, svc)))
+	leases := lease.NewIssuer(key, "test", 8*time.Second)
+	rtcSvc := rtc.New(svc, leases, pub, zap.NewNop())
+	h := handler(appwire.NewEngine(cfg, zap.NewNop(), handlers.New(repo, tokens, svc, rtcSvc, nil)))
 	ctx := context.Background()
 
 	call := func(ev events.APIGatewayV2HTTPRequest, want int, tmpl string) events.APIGatewayV2HTTPResponse {

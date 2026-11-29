@@ -1,0 +1,34 @@
+{
+  "v": 1,
+  "ts_ms": 1795737600200,
+  "layout": "yard-10m-v1",
+  "robots": [
+    {
+      "robot_id": "3f2b8c1e-9a4d-4c6b-8e2f-1a2b3c4d5e6f",
+      "x_m": -2.5,
+      "z_m": -3.0,
+      "heading_cdeg": 4500,
+      "yaw_cdeg": 0,
+      "pitch_cdeg": 0,
+      "colour": "#e8742c"
+    },
+    {
+      "robot_id": "9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d",
+      "x_m": 2.0,
+      "z_m": 3.5,
+      "heading_cdeg": -13500,
+      "yaw_cdeg": -500,
+      "pitch_cdeg": 300,
+      "colour": "#2ca8e8",
+      "hit_ms": 1795737600150
+    }
+  ],
+  "darts": [
+    {
+      "id": 7,
+      "x_m": 0.1,
+      "y_m": 0.5,
+      "z_m": 0.2
+    }
+  ]
+}

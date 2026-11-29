@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MobTurret — real-time control</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --line: #26303d; --fg: #e6edf3;
+    --dim: #8b98a9; --accent: #4aa3ff; --ok: #3fb950; --bad: #f85149; --warn: #d29922;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 14px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  header { padding: 14px 18px; border-bottom: 1px solid var(--line);
+           display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  h1 { font-size: 15px; margin: 0; letter-spacing: .5px; }
+  .wrap { display: grid; grid-template-columns: 320px 1fr; gap: 14px; padding: 14px 18px; align-items: start; }
+  @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  .card h2 { font-size: 12px; margin: 0 0 10px; color: var(--dim); text-transform: uppercase; letter-spacing: 1px; }
+  label { display: block; color: var(--dim); font-size: 12px; margin: 8px 0 3px; }
+  input { width: 100%; background: #0b0f14; color: var(--fg); border: 1px solid var(--line);
+          border-radius: 5px; padding: 7px 9px; font: inherit; }
+  button { background: #1f2937; color: var(--fg); border: 1px solid var(--line); border-radius: 5px;
+           padding: 7px 12px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #17324a; border-color: #2b5d8c; }
+  button.danger { background: #3d1a1a; border-color: #7a2b2b; }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .row > * { flex: 1; }
+  .state { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
+  .state .k { color: var(--dim); }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); }
+  .pill.ok { color: var(--ok); border-color: #1c4b28; }
+  .pill.bad { color: var(--bad); border-color: #5c2222; }
+  .pill.warn { color: var(--warn); border-color: #5c4a1c; }
+  #pad { position: relative; width: 260px; height: 260px; margin: 6px auto 0; border-radius: 50%;
+         background: radial-gradient(circle at 50% 50%, #1b2330, #0b0f14);
+         border: 1px solid var(--line); touch-action: none; cursor: crosshair; }
+  #pad .cross { position: absolute; inset: 0; }
+  #pad .cross::before, #pad .cross::after { content: ""; position: absolute; background: #223044; }
+  #pad .cross::before { left: 50%; top: 8%; bottom: 8%; width: 1px; }
+  #pad .cross::after { top: 50%; left: 8%; right: 8%; height: 1px; }
+  #knob { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%;
+          background: var(--accent); box-shadow: 0 0 14px #4aa3ff88; left: 50%; top: 50%; }
+  #fire { width: 100%; padding: 16px; font-size: 16px; letter-spacing: 2px; }
+  #view { position: relative; width: 100%; aspect-ratio: 16/9; background: #0b0f14;
+          border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  #view canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .hint { color: var(--dim); font-size: 12px; margin-top: 8px; }
+  #log { max-height: 160px; overflow: auto; font-size: 12px; color: var(--dim); white-space: pre-wrap; }
+  code { color: var(--accent); }
+  #view { position: relative; }
+  #vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  #vid.on + #cross { opacity: 0.35; }
+</style>
+</head>
+<body>
+<header>
+  <h1>MOBTURRET — REAL-TIME CONTROL</h1>
+  <span id="link" class="pill">disconnected</span>
+  <span class="hint">real-time plane: WebRTC data channels + controller lease (design.md §3.3–3.4)</span>
+</header>
+
+<div class="wrap">
+  <div>
+    <div class="card">
+      <h2>Session</h2>
+      <label for="email">email</label>
+      <input id="email" value="demo@mobturret.local" autocomplete="username">
+      <label for="pass">password</label>
+      <input id="pass" type="password" value="demo1234" autocomplete="current-password">
+      <label for="rid">robot id</label>
+      <input id="rid" placeholder="uuid of the robot">
+      <div class="row">
+        <button id="login">Log in</button>
+        <button id="connect" class="primary">Connect</button>
+      </div>
+      <div class="row">
+        <button id="disconnect" class="danger">Disconnect</button>
+      </div>
+      <div class="hint" id="phase">not connected</div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <h2>Robot</h2>
+      <div class="state">
+        <span class="k">status</span><span id="s-status">—</span>
+        <span class="k">mode</span><span id="s-mode">—</span>
+        <span class="k">armed</span><span id="s-armed">—</span>
+        <span class="k">ammo</span><span id="s-ammo">—</span>
+        <span class="k">yaw / pitch</span><span id="s-aim">—</span>
+        <span class="k">lease</span><span id="s-lease">—</span>
+        <span class="k">rtc</span><span id="s-rtc">—</span>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <h2>Log</h2>
+      <div id="log"></div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>View <span class="pill warn">synthetic</span></h2>
+      <div id="view"><video id="vid" autoplay playsinline muted></video><canvas id="cross"></canvas></div>
+      <div class="hint">Video track comes with the VPU/camera work (Phase 4). Until then the
+        crosshair is drawn from the robot's reported yaw/pitch.</div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <h2>Manual control</h2>
+      <div style="display:flex;gap:20px;flex-wrap:wrap;align-items:center">
+        <div id="pad"><div class="cross"></div><div id="knob"></div></div>
+        <div style="flex:1;min-width:220px">
+          <button id="fire" class="danger">FIRE</button>
+          <div class="hint">Joystick → <code>control</code> channel (unreliable, 30 Hz).<br>
+            Fire → <code>fire</code> channel (reliable).<br>
+            The robot refuses input without a valid lease, when disarmed, or outside MANUAL.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const state = {
+  base: location.origin,
+  token: null, robotId: null, sessionId: null, lease: null, leaseExp: 0,
+  pc: null, dcControl: null, dcFire: null, since: 0,
+  yaw: 0, pitch: 0, aimSeq: 0, fireSeq: 0, padDown: false,
+  timer: null, leaseTimer: null, pollTimer: null, aimTimer: null,
+};
+
+function log(msg) {
+  const el = $("log");
+  const t = new Date().toISOString().slice(11, 19);
+  el.textContent = `[${t}] ${msg}\n` + el.textContent;
+  if (el.textContent.length > 8000) el.textContent = el.textContent.slice(0, 8000);
+}
+function pill(el, text, cls) { el.textContent = text; el.className = "pill " + (cls || ""); }
+
+// ---------- REST ----------
+async function api(path, opts = {}) {
+  const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+  if (state.token) headers["Authorization"] = "Bearer " + state.token;
+  const r = await fetch(state.base + path, Object.assign({}, opts, { headers }));
+  const text = await r.text();
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch (e) { body = text; }
+  if (!r.ok) throw new Error(`${r.status} ${body && body.message ? body.message : text}`);
+  return body;
+}
+
+$("login").onclick = async () => {
+  try {
+    const out = await api("/auth/login", { method: "POST", body: JSON.stringify({ email: $("email").value, password: $("pass").value }) });
+    state.token = out.token;
+    log("logged in");
+    $("phase").textContent = "logged in — set the robot id, then Connect";
+  } catch (e) { log("login failed: " + e.message); }
+};
+
+// ---------- signaling over the server relay (the app never speaks MQTT) ----------
+// contracts/rtc/signal.schema.json — signaling type "relay".
+async function signalSend(msg) {
+  await api(`/turrets/${state.robotId}/rtc-signal`, { method: "POST", body: JSON.stringify(Object.assign({ v: 1 }, msg)) });
+}
+
+async function signalPump() {
+  if (!state.pc) return;
+  try {
+    const out = await api(`/turrets/${state.robotId}/rtc-signal?since=${state.since}`);
+    for (const item of out.items || []) {
+      state.since = Math.max(state.since, item.seq);
+      const m = item.msg;
+      if (m.type === "offer") {
+        log("offer received");
+        await state.pc.setRemoteDescription({ type: "offer", sdp: m.sdp });
+        const answer = await state.pc.createAnswer();
+        await state.pc.setLocalDescription(answer);
+        await signalSend({ type: "answer", sdp: answer.sdp });
+      } else if (m.type === "candidate" && m.candidate && m.candidate.candidate) {
+        try { await state.pc.addIceCandidate({ candidate: m.candidate.candidate, sdpMid: m.candidate.sdp_mid ?? "0" }); }
+        catch (e) { log("candidate rejected: " + e.message); }
+      } else if (m.type === "bye") {
+        log("robot ended the session: " + (m.reason || ""));
+      }
+    }
+  } catch (e) { log("signal poll: " + e.message); }
+}
+
+// ---------- WebRTC ----------
+function setupPeer() {
+  const pc = new RTCPeerConnection({ iceServers: [] });   // ICE servers come from the backend
+  state.pc = pc;
+
+  pc.onicecandidate = (e) => {
+    if (e.candidate) signalSend({ type: "candidate", candidate: {
+      candidate: e.candidate.candidate, sdp_mid: e.candidate.sdpMid ?? null, sdp_mline_index: e.candidate.sdpMLineIndex ?? null } });
+  };
+  // Robot video (sendonly H.264 track in the robot's offer).
+  pc.ontrack = (ev) => {
+    const v = $("vid");
+    v.srcObject = ev.streams[0] || new MediaStream([ev.track]);
+    v.classList.add("on");
+    log("video track: " + ev.track.kind + " (streams " + ev.streams.length + ")");
+    v.onloadedmetadata = () => log(`video ${v.videoWidth}x${v.videoHeight}`);
+  };
+  pc.ondatachannel = (ev) => {
+    const dc = ev.channel;
+    log("data channel: " + dc.label);
+    if (dc.label === "control") {
+      state.dcControl = dc;
+      dc.onopen = () => log("control channel open");
+      dc.onmessage = (m) => onStatus(m.data);
+    } else if (dc.label === "fire") {
+      state.dcFire = dc;
+      // The lease is the FIRST message on the reliable `fire` channel.
+      dc.onopen = () => { log("fire channel open"); sendLease(); };
+      dc.onmessage = (m) => log("fire ← " + m.data);
+    }
+  };
+  pc.onconnectionstatechange = () => {
+    pill($("s-rtc"), pc.connectionState, pc.connectionState === "connected" ? "ok" : (pc.connectionState === "failed" ? "bad" : "warn"));
+    log("rtc: " + pc.connectionState);
+  };
+}
+
+function sendLease() {
+  if (!state.dcFire || state.dcFire.readyState !== "open") return;
+  state.dcFire.send(JSON.stringify({ v: 1, type: "lease", lease: state.lease }));
+}
+
+// status @ ~10 Hz on `control` (contracts/rtc/dc-control.schema.json).
+function onStatus(data) {
+  let m; try { m = JSON.parse(data); } catch (e) { return; }
+  if (m.type !== "status") return;
+  pill($("s-lease"), m.lease_exp_ms > 0 ? "valid" : "none", m.lease_exp_ms > 0 ? "ok" : "warn");
+  $("s-mode").textContent = m.mode;
+  $("s-armed").textContent = m.armed ? "yes" : "no";
+  $("s-ammo").textContent = m.ammo_left ?? "∞";
+  $("s-aim").textContent = `${m.yaw_cdeg} / ${m.pitch_cdeg} cdeg`;
+  drawCross(m.yaw_cdeg, m.pitch_cdeg, true);
+}
+
+// Renew via REST every 2 s (POST /lease), forward on `fire`.
+async function refreshLease() {
+  try {
+    const g = await api(`/turrets/${state.robotId}/lease`, { method: "POST", body: JSON.stringify({ session_id: state.sessionId }) });
+    state.lease = g.lease;
+    state.leaseExp = g.lease_exp_ms;
+    sendLease();
+  } catch (e) {
+    if (!state.sessionId) return;   // disconnected meanwhile
+    log("lease renewal failed: " + e.message);
+    if (e.message.startsWith("409")) { log("control taken over / revoked"); $("disconnect").onclick(); }
+  }
+}
+
+// aim @ 20 Hz for the whole session — zero when idle (dead-man heartbeat).
+function sendAim() {
+  if (!state.dcControl || state.dcControl.readyState !== "open") return;
+  state.dcControl.send(JSON.stringify({ v: 1, type: "aim", seq: ++state.aimSeq, ts_ms: Date.now(), yaw: state.yaw, pitch: state.pitch }));
+}
+
+$("connect").onclick = async () => {
+  // A second Connect must not stack timers on top of the first session.
+  if (state.pc || state.sessionId) $("disconnect").onclick();
+  state.robotId = $("rid").value.trim();
+  if (!state.token) { log("log in first"); return; }
+  if (!state.robotId) { log("set the robot id"); return; }
+  try {
+    const s = await api(`/turrets/${state.robotId}/rtc-session`, { method: "POST", body: "{}" });
+    state.lease = s.lease;
+    state.leaseExp = s.lease_exp_ms;
+    state.sessionId = s.session_id;
+    state.since = 0; state.aimSeq = 0; state.fireSeq = 0;
+    log("lease issued (signaling: " + s.signaling.type + ")");
+    setupPeer();
+    await signalSend({ type: "hello" });
+    state.pollTimer = setInterval(signalPump, 250);
+    state.leaseTimer = setInterval(refreshLease, 2000);
+    state.aimTimer = setInterval(sendAim, 50);
+    state.timer = setInterval(pollRobot, 1000);
+    $("phase").textContent = "connecting…";
+    pill($("link"), "connecting", "warn");
+  } catch (e) { log("connect failed: " + e.message); }
+};
+
+$("disconnect").onclick = () => {
+  clearInterval(state.pollTimer); clearInterval(state.leaseTimer); clearInterval(state.timer); clearInterval(state.aimTimer);
+  state.yaw = 0; state.pitch = 0; sendAim();   // neutral before closing
+  if (state.pc) { signalSend({ type: "bye", reason: "viewer closed" }).catch(() => {}); state.pc.close(); }
+  if (state.sessionId) api(`/turrets/${state.robotId}/lease?session_id=${state.sessionId}`, { method: "DELETE" }).catch(() => {});
+  state.sessionId = null;
+  state.pc = null; state.dcControl = null; state.dcFire = null; state.lease = null;
+  pill($("link"), "disconnected", "");
+  pill($("s-rtc"), "—", "");
+  $("phase").textContent = "not connected";
+  log("disconnected");
+};
+
+// ---------- joystick ----------
+const pad = $("pad"), knob = $("knob");
+const MAX_YAW = 9000, MAX_PITCH = 4500;
+
+function padMove(ev) {
+  const r = pad.getBoundingClientRect();
+  const x = (ev.clientX - r.left) / r.width * 2 - 1;
+  const y = (ev.clientY - r.top) / r.height * 2 - 1;
+  const cl = (v) => Math.max(-1, Math.min(1, v));
+  const nx = cl(x), ny = cl(y);
+  knob.style.left = (50 + nx * 46) + "%";
+  knob.style.top = (50 + ny * 46) + "%";
+  // Normalised rates (-1..1), not angles: the robot applies its own speed cap.
+  state.yaw = nx;
+  state.pitch = -ny;
+}
+pad.addEventListener("pointerdown", (e) => { state.padDown = true; pad.setPointerCapture(e.pointerId); padMove(e); });
+pad.addEventListener("pointermove", (e) => { if (state.padDown) padMove(e); });
+pad.addEventListener("pointerup", (e) => {
+  state.padDown = false;
+  state.yaw = 0; state.pitch = 0;
+  knob.style.left = "50%"; knob.style.top = "50%";
+});
+
+$("fire").onclick = () => {
+  if (!state.dcFire || state.dcFire.readyState !== "open") { log("fire channel not open"); return; }
+  state.dcFire.send(JSON.stringify({ v: 1, type: "fire", seq: ++state.fireSeq, ts_ms: Date.now() }));
+  log("fire requested");
+};
+
+// ---------- robot state + crosshair ----------
+async function pollRobot() {
+  if (!state.robotId || !state.token) return;
+  try {
+    const t = await api(`/turrets/${state.robotId}`);
+    $("s-status").textContent = t.status;
+    $("s-mode").textContent = t.reported ? t.reported.mode : "—";
+    $("s-armed").textContent = t.reported ? (t.reported.armed ? "yes" : "no") : "—";
+    $("s-ammo").textContent = t.reported && t.reported.ammo_left !== undefined ? t.reported.ammo_left : "—";
+    const tel = t.last_telemetry || {};
+    $("s-aim").textContent = `${tel.yaw_cdeg ?? 0} / ${tel.pitch_cdeg ?? 0} cdeg`;
+    drawCross(tel.yaw_cdeg || 0, tel.pitch_cdeg || 0, t.status === "ONLINE");
+  } catch (e) { /* robot may be gone */ }
+}
+
+function drawCross(yaw, pitch, online) {
+  const cv = $("cross"), ctx = cv.getContext("2d");
+  const w = cv.width = cv.clientWidth * devicePixelRatio, h = cv.height = cv.clientHeight * devicePixelRatio;
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = online ? "#1e3a5f" : "#2a2f38";
+  ctx.lineWidth = 1;
+  for (let x = 0; x < w; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+  for (let y = 0; y < h; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+  // the turret's aim, relative to the frame centre
+  const cx = w / 2 + (yaw / MAX_YAW) * (w / 2 - 30);
+  const cy = h / 2 - (pitch / MAX_PITCH) * (h / 2 - 30);
+  ctx.strokeStyle = online ? "#4aa3ff" : "#4b5563";
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(cx, cy, 14, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx - 24, cy); ctx.lineTo(cx - 6, cy); ctx.moveTo(cx + 6, cy); ctx.lineTo(cx + 24, cy);
+  ctx.moveTo(cx, cy - 24); ctx.lineTo(cx, cy - 6); ctx.moveTo(cx, cy + 6); ctx.lineTo(cx, cy + 24); ctx.stroke();
+  ctx.fillStyle = online ? "#4aa3ff" : "#4b5563";
+  ctx.font = `${13 * devicePixelRatio}px monospace`;
+  ctx.fillText(`yaw ${yaw}  pitch ${pitch} cdeg`, 12, h - 12);
+}
+pill($("link"), "disconnected", "");
+</script>
+</body>
+</html>

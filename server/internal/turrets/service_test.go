@@ -129,3 +129,32 @@ func TestRepublishBounded(t *testing.T) {
 		t.Fatalf("%d publishes, want %d", n, maxRepublish+1)
 	}
 }
+
+// SetRules is not owner-restricted, bumps the version, and a later owner
+// PATCH keeps the rules.
+func TestSetRulesThenPatchKeepsRules(t *testing.T) {
+	repo := newRepo(t, 3)
+	pub := &fakePub{}
+	svc := NewService(repo, pub, zap.NewNop())
+	ctx := context.Background()
+	hp, phase := int64(2), payload.PhaseLive
+	armed := true
+	v, err := svc.SetRules(ctx, robotID, RulesUpdate{Rules: payload.Rules{HP: &hp, MatchPhase: &phase}, Armed: &armed})
+	if err != nil || v != 4 {
+		t.Fatalf("SetRules: v%d %v", v, err)
+	}
+	mode := payload.ModeManual
+	if _, err := svc.PatchDesired(ctx, ownerID, robotID, DesiredPatch{Mode: &mode}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := repo.GetTurret(ctx, robotID)
+	if got.Desired.Version != 5 || got.Desired.Rules == nil || *got.Desired.Rules.HP != 2 || !got.Desired.Armed || got.Desired.Mode != mode {
+		t.Fatalf("desired: %+v rules %+v", got.Desired, got.Desired.Rules)
+	}
+	if _, err := svc.SetRules(ctx, "00000000-0000-4000-8000-000000000000", RulesUpdate{}); err != ErrNotFound {
+		t.Fatalf("unknown robot: %v", err)
+	}
+	if vs := pub.versions(); len(vs) != 2 || vs[1] != 5 {
+		t.Fatalf("published %v", vs)
+	}
+}

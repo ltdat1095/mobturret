@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/rtc/dc-fire.schema.json",
+  "title": "Data channel `fire` (ordered, reliable)",
+  "description": "Everything that must not be lost. app → robot: `lease` (the first message of every session, then each renewal) and `fire`. robot → app: `lease_ack` per `lease`, `fire_result` per `fire`. One JSON text message per packet.",
+  "oneOf": [
+    {
+      "title": "lease (app → robot)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "lease"],
+      "properties": {
+        "v": { "$ref": "../mqtt/common.schema.json#/$defs/schema_v" },
+        "type": { "const": "lease" },
+        "lease": {
+          "description": "Compact JWS (ES256) from POST /turrets/{id}/rtc-session or /lease. Claims {robot_id, controller, match_id?, iss, exp, seq} (design.md §3.3). The robot verifies it locally; a higher `seq` replaces the current lease.",
+          "type": "string", "minLength": 1
+        }
+      }
+    },
+    {
+      "title": "lease_ack (robot → app)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "ok", "lease_exp_ms"],
+      "properties": {
+        "v": { "$ref": "../mqtt/common.schema.json#/$defs/schema_v" },
+        "type": { "const": "lease_ack" },
+        "ok": { "type": "boolean" },
+        "lease_exp_ms": { "description": "Expiry of the lease now in force; 0 when none.", "type": "integer", "minimum": 0 },
+        "reason": {
+          "description": "Present iff ok = false.",
+          "enum": ["BAD_SIGNATURE", "EXPIRED", "WRONG_ROBOT", "STALE_SEQ", "MALFORMED"]
+        }
+      },
+      "if": { "properties": { "ok": { "const": false } } },
+      "then": { "required": ["reason"] },
+      "else": { "not": { "required": ["reason"] } }
+    },
+    {
+      "title": "fire (app → robot)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "seq", "ts_ms"],
+      "properties": {
+        "v": { "$ref": "../mqtt/common.schema.json#/$defs/schema_v" },
+        "type": { "const": "fire" },
+        "seq": { "description": "Per-session counter from 1; echoed in fire_result.", "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "ts_ms": { "$ref": "../mqtt/common.schema.json#/$defs/ts_ms" }
+      }
+    },
+    {
+      "title": "fire_result (robot → app)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "seq", "result"],
+      "properties": {
+        "v": { "$ref": "../mqtt/common.schema.json#/$defs/schema_v" },
+        "type": { "const": "fire_result" },
+        "seq": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "result": { "enum": ["FIRED", "REFUSED"] },
+        "refuse_reason": {
+          "description": "Present iff result = REFUSED. Same codes as evt/fire.",
+          "enum": ["NOT_ARMED", "MODE", "COOLDOWN", "NO_AMMO", "NO_LEASE", "ESTOP", "MATCH_PHASE"]
+        },
+        "shot_seq": { "description": "The evt/fire shot_seq this request produced.", "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "ammo_left": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "if": { "properties": { "result": { "const": "REFUSED" } } },
+      "then": { "required": ["refuse_reason"] },
+      "else": { "not": { "required": ["refuse_reason"] } }
+    }
+  ]
+}

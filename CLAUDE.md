@@ -1,9 +1,19 @@
 # MobTurret
 
-An intelligent, dual-core serverless IoT Nerf Turret: a FRDM-iMX93
-edge robot running YOLOv8-based human detection on Linux, with a
-Zephyr-controlled servo blaster on the M33 coprocessor, talking to an
-AWS serverless backend and a Flutter mobile control app.
+A **robot-tank PvP game**: 2–4 drivable foam-dart tanks (track drive +
+yaw/pitch turret) fight in an arena, each driven from a Flutter app over
+WebRTC (live turret-camera video + dual joystick). Each tank is a
+FRDM-iMX93 — Linux on the A55 (networking, video, vision), Zephyr on the
+M33 (motors, servos, blaster). An edge arena server runs rooms, HP and
+score (`ARENA.md`); an AWS serverless backend handles accounts, robot
+ownership and online play. Until the hardware is ready everything runs
+in simulation: `robot_sim` (the tank) + `arena_sim` (the shared world).
+
+> **Direction 2026-11-28:** the arena game is the product. The robot
+> does **not** detect people (the old YOLOv8 human-detection plan was
+> wrong): robot vision finds opponent tanks (markers) for the AI tank.
+> A person inside the arena is detected by the edge referee cameras,
+> which hold fire (`ARENA.md` §8).
 
 `design.md` is the authoritative architecture document. This file is
 the entry point — read it first, then dive into the relevant

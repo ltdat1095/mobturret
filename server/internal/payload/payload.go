@@ -55,15 +55,38 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// Match phases written into Rules.MatchPhase by the arena game service.
+const (
+	PhaseLobby     = "LOBBY"
+	PhaseCountdown = "COUNTDOWN"
+	PhaseLive      = "LIVE"
+	PhaseEnded     = "ENDED"
+)
+
+// Rules is common.schema.json#/$defs/rules: constraints written by the
+// authority (the arena game service) and enforced on the robot. ammo_left,
+// match_phase and hp are always serialized (null = standalone / unlimited),
+// so clearing them is explicit on the wire. ammo_left is a refill: the robot
+// reloads only when the value differs from the previous desired document.
+type Rules struct {
+	FireCooldownMs *int64  `json:"fire_cooldown_ms,omitempty"`
+	AmmoLeft       *int64  `json:"ammo_left"`
+	MatchPhase     *string `json:"match_phase"`
+	HP             *int64  `json:"hp"`
+	NoFireOnHuman  *bool   `json:"no_fire_on_human,omitempty"`
+}
+
 // Desired is state-desired.schema.json. The server is its only producer.
-// lease/rules are authority-managed and not used before Phase 3/6, so they
-// are omitted (both optional in the schema).
+// lease is not written by this server (the rtc service hands leases to the
+// app), so it is omitted (optional in the schema). rules is written only by the
+// arena game service (turrets.Service.SetRules), never by PATCH.
 type Desired struct {
 	V          int     `json:"v"`
 	Version    int64   `json:"version"`
 	IssuedAtMs int64   `json:"issued_at_ms"`
 	Mode       string  `json:"mode"`
 	Armed      bool    `json:"armed"`
+	Rules      *Rules  `json:"rules,omitempty"`
 	Config     *Config `json:"config,omitempty"`
 }
 

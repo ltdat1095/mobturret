@@ -9,6 +9,7 @@ import (
 	"mobturret/server/internal/config"
 	"mobturret/server/internal/handlers"
 	mw "mobturret/server/internal/middleware"
+	"mobturret/server/internal/webui"
 )
 
 // App is everything cmd/server needs to run.
@@ -33,5 +34,8 @@ func NewEngine(cfg config.Config, log *zap.Logger, h *handlers.Handlers) *gin.En
 		mw.CORS(cfg.CORSAllowOrigins),
 	)
 	h.Register(r)
+	if cfg.DevUI {
+		webui.Register(r)
+	}
 	return r
 }

@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "ts_ms": 1795737600300,
+  "shooter_robot_id": "3f2b8c1e-9a4d-4c6b-8e2f-1a2b3c4d5e6f",
+  "target_robot_id": "9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d",
+  "shot_seq": 3,
+  "zone": "HULL",
+  "confidence": 1.0
+}

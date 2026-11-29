@@ -1,6 +1,16 @@
 # System Architecture Design Document: MobTurret
 
-This document details the system architecture, component communication, data models, and network protocols for **MobTurret** — an intelligent, dual-core serverless IoT Nerf Turret system.
+This document details the system architecture, component communication, data models, and network protocols for **MobTurret** — a robot-tank PvP game: drivable foam-dart tanks on a dual-core SoC, controlled from a mobile app, refereed by an edge arena server.
+
+> **Direction 2026-11-28.** The arena game (`ARENA.md`) is the product;
+> robots are **tanks** (differential/track drive + yaw/pitch turret),
+> not fixed turrets. The real-time `aim` message carries `throttle` /
+> `turn` besides the turret rates (`contracts/rtc/`). Standalone human
+> detection is **not** a robot feature (corrected 2026-11-28): robot
+> vision finds opponent tanks (markers) for the AI tank; a person in the
+> arena is detected by the edge referee cameras (`ARENA.md` §8). In simulation,
+> `arena_sim` (robot_sim repo) is the shared world and the stand-in for
+> the referee cameras (`contracts/arena/`).
 
 > **Revision 2026-11-27.** Robot ↔ server ↔ client communication was
 > redesigned: robot uses MQTT from Phase 1 with desired/reported state
@@ -125,7 +135,7 @@ plane, only for the current lease holder, only while `armed=true`.
 | `turret/{robot_id}/state/reported` | Robot → Authority | 1, retained | What the robot *is* (applied desired version, mode, armed, controller, errors) |
 | `turret/{robot_id}/telemetry` | Robot → Authority | 0 | Battery, temperature, servo positions. Latest value only is persisted. |
 | `turret/{robot_id}/status` | Robot (LWT) → Authority | 1, retained | `ONLINE` on connect; broker publishes `OFFLINE` on disconnect |
-| `turret/{robot_id}/evt/alert` | Robot → Authority | 1 | Human detected (standalone AUTO). Triggers notification pipeline (§4.2). |
+| `turret/{robot_id}/evt/alert` | Robot → Authority | 1 | Robot fault / health alert (battery low, overtemp, stall, servo fault). Triggers the push pipeline (§4.2). |
 | `turret/{robot_id}/evt/fire` | Robot → Authority | 1 | Shot fired (`shot_seq`, `ts_ms`, yaw, pitch, controller) — usage logs, arena attribution |
 | `turret/{robot_id}/signal/in`, `signal/out` | Edge ⇄ Robot | 1 | WebRTC signaling for **offline LAN arena** only; online cases use KVS signaling (§3.4.1) |
 | `turret/{robot_id}/req/{name}`, `resp/{name}` | Robot ⇄ Server | 1 | Request/response, e.g. `presign` for clip upload |
@@ -210,10 +220,9 @@ What the swap then costs: robot/app — config + deleting the KVS adapter; backe
 ```
 
 ### 4.2 Push Notification & Video Storage Workflow
-1. **Detection Event:** A55 core identifies a human target via YOLOv8 (standalone AUTO), extracts depth info, logs a positive match.
-2. **Alert Dispatch:** Robot publishes a structured JSON payload to `turret/{robot_id}/evt/alert`.
-3. **Cloud Routing:** AWS IoT Rule Engine invokes the `alert_router` Lambda, which writes the alert and dispatches it to **AWS SNS** → **FCM** (Android) / **APNs** (iOS).
-4. **Conditional Video Capture:** The robot already knows `config.video_capture_enabled` from its desired state, so **the robot decides**. If enabled, it cuts the last 10 s from its H.264 ring buffer, requests an upload URL on `turret/{robot_id}/req/presign`, receives a pre-signed S3 PUT URL on `resp/presign`, uploads the `.mp4`, and publishes the S3 key; the cloud records it in `SavedMedia`.
+1. **Robot alerts:** the robot publishes `turret/{robot_id}/evt/alert` for faults (battery low, overtemp, stall, servo fault); the IoT Rule Engine invokes `alert_router`, which records it and pushes via **AWS SNS** → **FCM** (Android) / **APNs** (iOS) to the owner.
+2. **Game notifications:** room invites, match start and match result are pushed by the game/lobby service through the same SNS path.
+3. **Match clips:** the robot already knows `config.video_capture_enabled` from its desired state, so **the robot decides**. On a hit (taken or landed) or at the end of a match it cuts the last ~10 s from its H.264 ring buffer, requests an upload URL on `turret/{robot_id}/req/presign`, receives a pre-signed S3 PUT URL on `resp/presign`, uploads the `.mp4`, and publishes the S3 key; the cloud records it in `SavedMedia` (the app's clip gallery).
 
 ---
 

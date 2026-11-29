@@ -8,6 +8,7 @@ void RuleEnforcer::apply(const Desired& d) {
   estopped_ = false;
   cooldown_ms_ = d.rules.fire_cooldown_ms;
   match_phase_ = d.rules.match_phase;
+  hp_ = d.rules.hp;
   if (d.rules.ammo_specified) {
     if (!last_desired_ammo_ || *last_desired_ammo_ != d.rules.ammo_left) ammo_ = d.rules.ammo_left;
     last_desired_ammo_ = d.rules.ammo_left;
@@ -17,10 +18,13 @@ void RuleEnforcer::apply(const Desired& d) {
 }
 
 std::optional<RefuseReason> RuleEnforcer::check_fire(int64_t now_ms) const {
+  if (!lease_ok()) return RefuseReason::NO_LEASE;
   if (estopped_) return RefuseReason::ESTOP;
   if (mode_ != Mode::MANUAL) return RefuseReason::MODE;
   if (!armed_) return RefuseReason::NOT_ARMED;
-  if (match_phase_ && *match_phase_ != "LIVE") return RefuseReason::MATCH_PHASE;
+  // hp = 0 (eliminated) has no code of its own in evt/fire: it is "not in
+  // play" just like a non-LIVE phase, so it is reported as MATCH_PHASE.
+  if (!in_play()) return RefuseReason::MATCH_PHASE;
   if (ammo_ && *ammo_ == 0) return RefuseReason::NO_AMMO;
   if (cooldown_remaining_ms(now_ms) > 0) return RefuseReason::COOLDOWN;
   return std::nullopt;

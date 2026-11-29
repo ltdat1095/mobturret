@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/arena/referee-poses.schema.json",
+  "title": "arena/referee/poses (referee → edge game service)",
+  "description": "Robot poses as the referee sees them (markers on a real arena; arena_sim in simulation), ~5 Hz, QoS 0. For spectators / minimap / AI; not needed for scoring.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "ts_ms",
+    "robots"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../mqtt/common.schema.json#/$defs/schema_v"
+    },
+    "ts_ms": {
+      "$ref": "../mqtt/common.schema.json#/$defs/ts_ms"
+    },
+    "robots": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "robot_id",
+          "x_m",
+          "z_m",
+          "heading_cdeg"
+        ],
+        "properties": {
+          "robot_id": {
+            "$ref": "../mqtt/common.schema.json#/$defs/robot_id"
+          },
+          "x_m": {
+            "description": "Metres in the arena frame: x = east, z = north, origin = arena centre.",
+            "type": "number",
+            "minimum": -100,
+            "maximum": 100
+          },
+          "z_m": {
+            "description": "Metres in the arena frame: x = east, z = north, origin = arena centre.",
+            "type": "number",
+            "minimum": -100,
+            "maximum": 100
+          },
+          "heading_cdeg": {
+            "description": "Hull heading, centi-degrees, -18000..18000. 0 = +z (north), + = clockwise seen from above (turning right).",
+            "type": "integer",
+            "minimum": -18000,
+            "maximum": 18000
+          }
+        }
+      }
+    }
+  }
+}

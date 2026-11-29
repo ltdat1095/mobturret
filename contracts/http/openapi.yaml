@@ -222,6 +222,275 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /turrets/{robot_id}/rtc-session:
+    parameters:
+      - $ref: "#/components/parameters/RobotId"
+    post:
+      summary: Start a real-time (WebRTC) session and take the controller lease
+      description: |
+        Phase 3 (draft). Issues the caller a controller lease
+        (design.md §3.3) and returns everything needed to reach the robot:
+        signaling endpoint + ICE servers (design.md §3.4.1 / §3.4.2 rule 1).
+        The app branches on `signaling.type` only.
+
+        Flow (contracts/rtc/README.md): app sends `hello` on the
+        signaling channel; the robot creates the data channels (`control`
+        unordered/maxRetransmits 0, `fire` ordered/reliable) and sends an
+        `offer`; the app answers. Then the app sends `lease` as the first
+        message on `fire` (`../rtc/dc-fire.schema.json`). Leases live a
+        few seconds; renew with `POST /turrets/{robot_id}/lease`.
+        A new session by the same user takes over its own lease;
+        another controller's valid lease → 409 LEASE_HELD.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: {}
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "200":
+          description: Lease issued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RtcSession" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /turrets/{robot_id}/rtc-signal:
+    parameters:
+      - $ref: "#/components/parameters/RobotId"
+    post:
+      summary: Relay one signaling message to the robot (signaling type `relay`)
+      description: |
+        Phase 3 (draft). The body is one `../rtc/signal.schema.json`
+        message, forwarded unchanged on MQTT `turret/{robot_id}/signal/in`.
+        Only the current lease holder may signal (409 LEASE_HELD otherwise).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "../rtc/signal.schema.json" }
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "202":
+          description: Published to the robot
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [ok]
+                properties:
+                  ok: { const: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    get:
+      summary: Poll the robot's signaling messages (signaling type `relay`)
+      description: |
+        Phase 3 (draft). Messages the robot published on
+        `turret/{robot_id}/signal/out` after `since`, oldest first. Poll
+        with `since = next` from the previous answer. The buffer is reset
+        when a session starts, so a new session never sees an old offer.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "200":
+          description: Messages after `since`
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [seq, msg]
+                      properties:
+                        seq: { type: integer, minimum: 1 }
+                        msg: { $ref: "../rtc/signal.schema.json" }
+                  next: { type: integer, minimum: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /turrets/{robot_id}/lease:
+    parameters:
+      - $ref: "#/components/parameters/RobotId"
+    post:
+      summary: Renew the caller's controller lease
+      description: |
+        Phase 3 (draft). Valid only while the caller holds the lease of
+        `session_id`; returns a fresh lease (higher `seq`, new `exp`).
+        The app renews every ~2 s and forwards the new lease on the
+        `fire` data channel. 409 LEASE_HELD = revoked or taken over: the
+        app ends the session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [session_id]
+              properties:
+                session_id: { type: string, format: uuid }
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "200":
+          description: Lease renewed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Lease" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      summary: Release the caller's lease (end of session)
+      description: Phase 3 (draft). Idempotent; the robot falls back per lease policy (SAFE).
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "204": { description: Released (or was not held) }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /rooms:
+    get:
+      summary: Arena rooms (Phase 6 draft — served by the edge game service)
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Room" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      summary: Create a room; the caller is the host (not yet a player)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 40 }
+                max_players: { type: integer, minimum: 2, maximum: 4, default: 4 }
+                hp_start: { type: integer, minimum: 1, maximum: 10, default: 3 }
+                ammo_start: { type: integer, minimum: 1, maximum: 100, default: 20 }
+                duration_s: { type: integer, minimum: 30, maximum: 1800, default: 180 }
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Room" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /rooms/{room_id}:
+    parameters:
+      - $ref: "#/components/parameters/RoomId"
+    get:
+      summary: One room (poll ~1 s for live state)
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Room" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /rooms/{room_id}/join:
+    parameters:
+      - $ref: "#/components/parameters/RoomId"
+    post:
+      summary: Join with one of the caller's robots (LOBBY only)
+      description: |
+        The robot must be owned by the caller and ONLINE. One robot per
+        player, one room per robot. 409 ROOM_FULL / ROOM_NOT_JOINABLE /
+        ROBOT_BUSY / ROBOT_OFFLINE.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [robot_id]
+              properties:
+                robot_id: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "200":
+          description: Joined
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Room" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /rooms/{room_id}/leave:
+    parameters:
+      - $ref: "#/components/parameters/RoomId"
+    post:
+      summary: Leave the room (in LIVE this forfeits — the robot is out)
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "200":
+          description: Left
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Room" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /rooms/{room_id}/start:
+    parameters:
+      - $ref: "#/components/parameters/RoomId"
+    post:
+      summary: Host starts the match (≥ 2 players) → COUNTDOWN 3 s → LIVE
+      responses:
+        default: { $ref: "#/components/responses/Unexpected" }
+        "200":
+          description: Countdown started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Room" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -239,6 +508,12 @@ components:
         404 NOT_FOUND, never 400.
       schema: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
 
+    RoomId:
+      name: room_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
   responses:
     BadRequest:
       description: Validation failed (code VALIDATION_FAILED)
@@ -252,6 +527,15 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     NotFound:
       description: Unknown robot or not owned by the caller (code NOT_FOUND)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: >-
+        Refused: ROBOT_OFFLINE (no ONLINE status), LEASE_HELD (another
+        controller holds a valid lease, or the caller's lease was revoked);
+        rooms: ROOM_FULL, ROOM_NOT_JOINABLE (not LOBBY), ROBOT_BUSY (robot
+        already in a room), NOT_HOST, NOT_ENOUGH_PLAYERS
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -333,6 +617,111 @@ components:
           $ref: "../mqtt/state-reported.schema.json"
         last_telemetry: { $ref: "../mqtt/telemetry.schema.json" }
 
+    Room:
+      type: object
+      additionalProperties: false
+      required: [room_id, name, host_user_id, phase, max_players, hp_start, ammo_start, duration_s, players]
+      description: |
+        Phase 6 draft (ARENA.md). Match lifecycle LOBBY → COUNTDOWN (3 s) →
+        LIVE → ENDED. LIVE ends when one player is left alive or at
+        `ends_at_ms`; the winner has the most hp, then the most score.
+        During COUNTDOWN / LIVE each robot's desired `rules` carry
+        match_phase / hp / ammo_left; a robot at hp 0 is out (disarmed).
+      properties:
+        room_id: { type: string, format: uuid }
+        name: { type: string }
+        host_user_id: { type: string, format: uuid }
+        phase: { $ref: "../arena/common.schema.json#/$defs/match_phase" }
+        max_players: { type: integer, minimum: 2, maximum: 4 }
+        hp_start: { type: integer, minimum: 1 }
+        ammo_start: { type: integer, minimum: 1 }
+        duration_s: { type: integer, minimum: 1 }
+        starts_at_ms: { description: "LIVE begins (set at start)", $ref: "../mqtt/common.schema.json#/$defs/ts_ms" }
+        ends_at_ms: { description: "LIVE ends at the latest", $ref: "../mqtt/common.schema.json#/$defs/ts_ms" }
+        winner_user_id: { type: [string, "null"], format: uuid }
+        players:
+          type: array
+          maxItems: 4
+          items:
+            type: object
+            additionalProperties: false
+            required: [user_id, robot_id, hp, score, alive]
+            properties:
+              user_id: { type: string, format: uuid }
+              email: { type: string }
+              robot_id: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
+              colour: { type: string, pattern: "^#[0-9a-f]{6}$" }
+              hp: { type: integer, minimum: 0 }
+              score: { type: integer, minimum: 0, description: "Hits landed" }
+              alive: { type: boolean }
+
+    Lease:
+      type: object
+      additionalProperties: false
+      required: [lease, lease_exp_ms]
+      properties:
+        lease:
+          type: string
+          description: >-
+            Compact JWS, ES256, claims {robot_id, controller, match_id?,
+            iss, exp, seq} (design.md §3.3). Opaque to the app: it is only
+            forwarded on the `fire` data channel.
+        lease_exp_ms:
+          description: The lease's `exp`, for display and renewal timing.
+          $ref: "../mqtt/common.schema.json#/$defs/ts_ms"
+
+    IceServer:
+      type: object
+      additionalProperties: false
+      required: [urls]
+      description: RTCIceServer. Always from the backend, never hard-coded (design.md §3.4.2 rule 3).
+      properties:
+        urls:
+          type: array
+          minItems: 1
+          items: { type: string, pattern: "^(stun|stuns|turn|turns):" }
+        username: { type: string }
+        credential: { type: string }
+
+    RtcSession:
+      type: object
+      additionalProperties: false
+      required: [robot_id, session_id, lease, lease_exp_ms, signaling, ice_servers]
+      properties:
+        robot_id: { $ref: "../mqtt/common.schema.json#/$defs/robot_id" }
+        session_id:
+          type: string
+          format: uuid
+          description: Identifies this lease chain for /lease renew / release.
+        lease: { type: string, description: "See Lease.lease" }
+        lease_exp_ms: { $ref: "../mqtt/common.schema.json#/$defs/ts_ms" }
+        signaling:
+          type: object
+          additionalProperties: false
+          required: [type, url]
+          properties:
+            type:
+              enum: [relay, kvs, ws]
+              description: >-
+                relay = this API relays `../rtc/signal.schema.json` messages
+                (POST / poll `rtc-signal`, JWT auth; Phase 3 local server).
+                kvs = AWS KVS WebRTC viewer (pre-signed WSS URL, KVS message
+                envelope). ws = the same canonical messages, one per
+                WebSocket text frame (LAN arena edge, later cloud relay).
+            url:
+              type: string
+              description: >-
+                relay: path relative to the API base URL (the app adds its
+                JWT). kvs / ws: absolute wss:// URL, already authorised
+                (pre-signed / one-time token).
+            client_id:
+              type: string
+              description: KVS only — the viewer client id the URL was signed for.
+        ice_servers:
+          type: array
+          description: May be empty on a LAN (host candidates only).
+          items: { $ref: "#/components/schemas/IceServer" }
+
     Jwks:
       type: object
       required: [keys]
@@ -362,6 +751,6 @@ components:
           required: [code, message, request_id]
           properties:
             code:
-              enum: [VALIDATION_FAILED, UNAUTHORIZED, NOT_FOUND, EMAIL_TAKEN, INVALID_CLAIM, ALREADY_CLAIMED, INTERNAL]
+              enum: [VALIDATION_FAILED, UNAUTHORIZED, NOT_FOUND, EMAIL_TAKEN, INVALID_CLAIM, ALREADY_CLAIMED, ROBOT_OFFLINE, LEASE_HELD, ROOM_FULL, ROOM_NOT_JOINABLE, ROBOT_BUSY, NOT_HOST, NOT_ENOUGH_PLAYERS, INTERNAL]
             message: { type: string }
             request_id: { type: string, format: uuid }

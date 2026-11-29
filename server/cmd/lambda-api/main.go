@@ -47,16 +47,22 @@ func newEngine(ctx context.Context) (*gin.Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	tokens, err := appwire.ProvideTokens(ctx, cfg)
+	key, err := appwire.ProvideSigningKey(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
+	tokens := appwire.ProvideTokens(key, cfg)
 	pub, err := appwire.ProvideIoTPublisher(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
 	svc := turrets.NewService(repo, pub, log)
-	return appwire.NewEngine(cfg, log, handlers.New(repo, tokens, svc)), nil
+	leases := appwire.ProvideLeaseIssuer(key, cfg)
+	rtcSvc := appwire.ProvideRtcService(svc, leases, pub, log)
+	// No game service: arena rooms live on the edge server (one process,
+	// in-memory rooms, local referee over MQTT), never on Lambda. /rooms is
+	// therefore 404 here.
+	return appwire.NewEngine(cfg, log, handlers.New(repo, tokens, svc, rtcSvc, nil)), nil
 }
 
 func handler(engine *gin.Engine) func(context.Context, events.APIGatewayV2HTTPRequest) (events.APIGatewayV2HTTPResponse, error) {

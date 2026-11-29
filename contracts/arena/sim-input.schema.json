@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/arena/sim-input.schema.json",
+  "title": "sim/arena/{robot_id}/input (robot_sim → arena_sim, SIMULATION ONLY)",
+  "description": "What a simulated robot's actuators do right now, 20–30 Hz, QoS 0. throttle/turn are the APPLIED track commands after the robot's own rules (lease, mode, dead-man, hp); arena_sim integrates hull motion and collisions. yaw/pitch are the measured turret angles relative to the hull. arena_sim spawns a robot on its first input and removes it after 3 s without one.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "ts_ms",
+    "throttle",
+    "turn",
+    "yaw_cdeg",
+    "pitch_cdeg"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../mqtt/common.schema.json#/$defs/schema_v"
+    },
+    "ts_ms": {
+      "$ref": "../mqtt/common.schema.json#/$defs/ts_ms"
+    },
+    "throttle": {
+      "type": "number",
+      "minimum": -1,
+      "maximum": 1
+    },
+    "turn": {
+      "type": "number",
+      "minimum": -1,
+      "maximum": 1
+    },
+    "yaw_cdeg": {
+      "$ref": "../mqtt/common.schema.json#/$defs/cdeg"
+    },
+    "pitch_cdeg": {
+      "$ref": "../mqtt/common.schema.json#/$defs/cdeg"
+    }
+  }
+}

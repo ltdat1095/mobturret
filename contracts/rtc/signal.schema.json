@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/rtc/signal.schema.json",
+  "title": "WebRTC signaling message (canonical)",
+  "description": "Our own signaling format (design.md §3.4.2 rule 2). The app opens a session with `hello`; the robot (it creates the data channels) answers with an `offer`, the app replies with an `answer`, both trickle `candidate`s. Transported unchanged by the `relay` (HTTP ⇄ MQTT turret/{id}/signal/{in,out}) and `ws` signaling types; the KVS adapter translates. KVS message shapes never leave the adapter.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "type"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../mqtt/common.schema.json#/$defs/schema_v"
+    },
+    "type": {
+      "enum": [
+        "hello",
+        "offer",
+        "answer",
+        "candidate",
+        "bye"
+      ]
+    },
+    "sdp": {
+      "type": "string",
+      "minLength": 1
+    },
+    "candidate": {
+      "description": "Trickle ICE candidate (RTCIceCandidateInit). An empty `candidate` string = end of candidates.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidate"
+      ],
+      "properties": {
+        "candidate": {
+          "type": "string"
+        },
+        "sdp_mid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sdp_mline_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "reason": {
+      "description": "`bye` only, free-form.",
+      "type": "string",
+      "maxLength": 256
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "enum": [
+              "offer",
+              "answer"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "sdp"
+        ],
+        "not": {
+          "required": [
+            "candidate"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "candidate"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "candidate"
+        ],
+        "not": {
+          "required": [
+            "sdp"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "bye"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "sdp"
+              ]
+            },
+            {
+              "required": [
+                "candidate"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "hello"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "sdp"
+              ]
+            },
+            {
+              "required": [
+                "candidate"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

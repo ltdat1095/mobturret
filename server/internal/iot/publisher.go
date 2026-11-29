@@ -57,3 +57,18 @@ func (p *Publisher) PublishDesired(ctx context.Context, robotID string, d payloa
 	}
 	return nil
 }
+
+// PublishSignal relays one WebRTC signaling message to the robot
+// (turret/{id}/signal/in), QoS 1, not retained.
+func (p *Publisher) PublishSignal(ctx context.Context, robotID string, body []byte) error {
+	_, err := p.c.Publish(ctx, &iotdataplane.PublishInput{
+		Topic:   aws.String("turret/" + robotID + "/signal/in"),
+		Qos:     1,
+		Retain:  false,
+		Payload: body,
+	})
+	if err != nil {
+		return fmt.Errorf("publish signal: %w", err)
+	}
+	return nil
+}

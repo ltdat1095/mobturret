@@ -48,6 +48,19 @@ type Config struct {
 	Publisher       string
 	IoTDataEndpoint string // https://<prefix>-ats.iot.<region>.amazonaws.com
 	IoTRobotPolicy  string // cmd/provision --iot only
+
+	// Real-time plane (design.md §3.3): the controller lease.
+	RTCLeaseTTL    time.Duration
+	RTCLeaseIssuer string // "cloud" (standalone) or "edge:<id>" (arena)
+
+	// DevUI mounts the browser harness for the real-time plane (/dev/rtc).
+	// Off by default: it is a development tool, not the product UI.
+	DevUI bool
+
+	// GameEnabled serves the arena rooms (/rooms, internal/game) and
+	// consumes arena/referee/hit. On by default for the local / edge
+	// server; cmd/lambda-api never enables it (rooms live on the edge).
+	GameEnabled bool
 }
 
 var defaults = map[string]any{
@@ -74,6 +87,15 @@ var defaults = map[string]any{
 	"PUBLISHER":                 "mqtt",
 	"IOT_DATA_ENDPOINT":         "",
 	"IOT_ROBOT_POLICY":          "",
+
+	// Real-time plane: the controller lease is short-lived and renewed over
+	// the data channel (design.md §3.3).
+	"RTC_LEASE_TTL":    "8s",
+	"RTC_LEASE_ISSUER": "cloud",
+
+	"DEV_UI": false,
+
+	"GAME_ENABLED": true,
 }
 
 // Load reads envFile if it exists (a missing file is fine: in Docker and on
@@ -99,6 +121,10 @@ func Load(envFile string) (Config, error) {
 	ttl, err := time.ParseDuration(v.GetString("JWT_TTL"))
 	if err != nil {
 		return Config{}, fmt.Errorf("JWT_TTL: %w", err)
+	}
+	leaseTTL, err := time.ParseDuration(v.GetString("RTC_LEASE_TTL"))
+	if err != nil {
+		return Config{}, fmt.Errorf("RTC_LEASE_TTL: %w", err)
 	}
 	var origins []string
 	for _, o := range strings.Split(v.GetString("CORS_ALLOW_ORIGINS"), ",") {
@@ -130,5 +156,12 @@ func Load(envFile string) (Config, error) {
 		Publisher:             v.GetString("PUBLISHER"),
 		IoTDataEndpoint:       v.GetString("IOT_DATA_ENDPOINT"),
 		IoTRobotPolicy:        v.GetString("IOT_ROBOT_POLICY"),
+
+		RTCLeaseTTL:    leaseTTL,
+		RTCLeaseIssuer: v.GetString("RTC_LEASE_ISSUER"),
+
+		DevUI: v.GetBool("DEV_UI"),
+
+		GameEnabled: v.GetBool("GAME_ENABLED"),
 	}, nil
 }

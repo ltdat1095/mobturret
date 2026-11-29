@@ -38,6 +38,20 @@ void add_options(CLI::App& app, Options& o) {
   app.add_option("--faults", o.faults, "Faults at start, comma list: battery_low,overtemp,stall,servo_fault:<id>")
       ->envname("FAULTS");
   app.add_option("--log-level", o.log_level, "trace|debug|info|warn|error")->envname("LOG_LEVEL")->capture_default_str();
+  app.add_option("--rtc", o.rtc, "Run the real-time plane: WebRTC data channels + controller lease")
+      ->envname("RTC_ENABLED");
+  app.add_option("--lease-pubkey", o.lease_pubkey,
+                 "Issuer public key (PEM) used to verify the controller lease; required with --rtc")
+      ->envname("LEASE_PUBKEY_FILE");
+  app.add_option("--video", o.video, "With --rtc: send an H.264 video track to the viewer")
+      ->envname("VIDEO_ENABLED")->capture_default_str();
+  app.add_option("--video-fps", o.video_fps, "Video frame rate")
+      ->envname("VIDEO_FPS")->check(CLI::Range(1, 60))->capture_default_str();
+  app.add_option("--video-kbps", o.video_kbps, "Video bitrate (kbit/s)")
+      ->envname("VIDEO_KBPS")->check(CLI::Range(100, 20000))->capture_default_str();
+  app.add_option("--arena", o.arena,
+                 "With --rtc: join the simulated tank arena (arena_sim): drive, arena camera, sim/arena/* topics")
+      ->envname("ARENA_ENABLED")->capture_default_str();
 }
 
 bool is_tls_url(const std::string& url) { return starts_with(url, "ssl://") || starts_with(url, "mqtts://"); }
@@ -45,6 +59,10 @@ bool is_tls_url(const std::string& url) { return starts_with(url, "ssl://") || s
 mobturret::ControlPlaneConfig control_plane_config(const Options& o) {
   mobturret::ControlPlaneConfig c;
   c.robot_id = o.robot_id;
+  c.signal_in = o.rtc;
+  if (o.rtc) {
+    require_readable(o.lease_pubkey, "--lease-pubkey / LEASE_PUBKEY_FILE");
+  }
   c.broker_url = starts_with(o.broker, "mqtts://") ? "ssl://" + o.broker.substr(8) : o.broker;
 
   if (!is_tls_url(o.broker)) {

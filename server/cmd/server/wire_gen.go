@@ -29,11 +29,12 @@ func initializeApp(ctx context.Context) (*wire.App, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	tokens, err := wire.ProvideTokens(ctx, config)
+	privateKey, err := wire.ProvideSigningKey(ctx, config)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
+	tokens := wire.ProvideTokens(privateKey, config)
 	client := wire.ProvideMQTTClient(config, logger)
 	publisher, err := wire.ProvidePublisher(ctx, config, client)
 	if err != nil {
@@ -41,10 +42,20 @@ func initializeApp(ctx context.Context) (*wire.App, func(), error) {
 		return nil, nil, err
 	}
 	service := turrets.NewService(dynamo, publisher, logger)
-	handlersHandlers := handlers.New(dynamo, tokens, service)
-	engine := wire.NewEngine(config, logger, handlersHandlers)
-	mqttIngest, cleanup2, err := wire.ProvideMQTTIngest(ctx, client, service)
+	issuer := wire.ProvideLeaseIssuer(privateKey, config)
+	rtcPublisher, err := wire.ProvideRtcPublisher(ctx, config, client)
 	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	rtcService := wire.ProvideRtcService(service, issuer, rtcPublisher, logger)
+	mqttReferee := wire.ProvideReferee(logger)
+	gameService, cleanup2 := wire.ProvideGameService(ctx, config, service, dynamo, rtcService, mqttReferee, client, logger)
+	handlersHandlers := handlers.New(dynamo, tokens, service, rtcService, gameService)
+	engine := wire.NewEngine(config, logger, handlersHandlers)
+	mqttIngest, cleanup3, err := wire.ProvideMQTTIngest(ctx, client, service, rtcService, mqttReferee)
+	if err != nil {
+		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
@@ -55,6 +66,7 @@ func initializeApp(ctx context.Context) (*wire.App, func(), error) {
 		MQTT:   mqttIngest,
 	}
 	return app, func() {
+		cleanup3()
 		cleanup2()
 		cleanup()
 	}, nil

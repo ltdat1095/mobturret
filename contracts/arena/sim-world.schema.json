@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/arena/sim-world.schema.json",
+  "title": "sim/arena/world (arena_sim → every robot_sim, SIMULATION ONLY)",
+  "description": "Authoritative snapshot of the simulated arena, 30 Hz, QoS 0, not retained. Each robot_sim renders its camera from its own entry and draws the others. The static layout (walls, boxes) is fixed and compiled into both sides (robot_sim/sim/arena_types.hpp `default_arena()`); `layout` names it so a mismatch is detectable.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "ts_ms",
+    "layout",
+    "robots",
+    "darts"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../mqtt/common.schema.json#/$defs/schema_v"
+    },
+    "ts_ms": {
+      "$ref": "../mqtt/common.schema.json#/$defs/ts_ms"
+    },
+    "layout": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    },
+    "robots": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "robot_id",
+          "x_m",
+          "z_m",
+          "heading_cdeg",
+          "yaw_cdeg",
+          "pitch_cdeg"
+        ],
+        "properties": {
+          "robot_id": {
+            "$ref": "../mqtt/common.schema.json#/$defs/robot_id"
+          },
+          "x_m": {
+            "description": "Metres in the arena frame: x = east, z = north, origin = arena centre.",
+            "type": "number",
+            "minimum": -100,
+            "maximum": 100
+          },
+          "z_m": {
+            "description": "Metres in the arena frame: x = east, z = north, origin = arena centre.",
+            "type": "number",
+            "minimum": -100,
+            "maximum": 100
+          },
+          "heading_cdeg": {
+            "description": "Hull heading, centi-degrees, -18000..18000. 0 = +z (north), + = clockwise seen from above (turning right).",
+            "type": "integer",
+            "minimum": -18000,
+            "maximum": 18000
+          },
+          "yaw_cdeg": {
+            "$ref": "../mqtt/common.schema.json#/$defs/cdeg"
+          },
+          "pitch_cdeg": {
+            "$ref": "../mqtt/common.schema.json#/$defs/cdeg"
+          },
+          "colour": {
+            "description": "Display colour, #rrggbb, assigned by arena_sim.",
+            "type": "string",
+            "pattern": "^#[0-9a-f]{6}$"
+          },
+          "hit_ms": {
+            "description": "Last time this robot was hit (arena_sim clock); renderers flash it.",
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "darts": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "x_m",
+          "y_m",
+          "z_m"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "x_m": {
+            "description": "Metres in the arena frame: x = east, z = north, origin = arena centre.",
+            "type": "number",
+            "minimum": -100,
+            "maximum": 100
+          },
+          "y_m": {
+            "type": "number",
+            "minimum": -10,
+            "maximum": 20
+          },
+          "z_m": {
+            "description": "Metres in the arena frame: x = east, z = north, origin = arena centre.",
+            "type": "number",
+            "minimum": -100,
+            "maximum": 100
+          }
+        }
+      }
+    }
+  }
+}

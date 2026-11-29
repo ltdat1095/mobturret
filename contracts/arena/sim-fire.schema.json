@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/arena/sim-fire.schema.json",
+  "title": "sim/arena/{robot_id}/fire (robot_sim → arena_sim, SIMULATION ONLY)",
+  "description": "A shot that actually left the barrel (the robot already applied lease / armed / cooldown / ammo / hp rules). QoS 1. arena_sim launches a dart from the muzzle along the turret direction at the time it receives this.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "ts_ms",
+    "shot_seq"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../mqtt/common.schema.json#/$defs/schema_v"
+    },
+    "ts_ms": {
+      "$ref": "../mqtt/common.schema.json#/$defs/ts_ms"
+    },
+    "shot_seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    }
+  }
+}

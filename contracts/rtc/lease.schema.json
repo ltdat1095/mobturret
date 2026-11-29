@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/rtc/lease.schema.json",
+  "title": "controller lease (ES256 JWT claims)",
+  "description": "The controller lease, signed ES256 by the authority (design.md §3.3, ARENA.md §5). It travels as a compact JWS: the object below is the *claim set* of the token, not a JSON body. The robot verifies the signature locally against its trusted issuer keys, so no round-trip is needed. TTL is short (seconds) and renewed by re-sending a fresh lease over the real-time plane.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["robot_id", "controller", "iss", "exp", "seq"],
+  "properties": {
+    "robot_id": {
+      "description": "The robot the lease is for. The robot rejects a lease for another robot.",
+      "$ref": "../mqtt/common.schema.json#/$defs/robot_id"
+    },
+    "controller": {
+      "description": "Who may drive the robot. `ai` means the AI is the driver (robot runs AUTO).",
+      "type": "string",
+      "pattern": "^(user:[A-Za-z0-9_-]{1,64}|guest:[A-Za-z0-9_-]{1,64}|ai)$"
+    },
+    "match_id": {
+      "description": "Arena match the lease belongs to; absent in standalone mode.",
+      "type": ["string", "null"],
+      "maxLength": 64
+    },
+    "iss": {
+      "description": "Issuer of the lease: `cloud` (standalone) or `edge:<edge_id>` (arena).",
+      "type": "string",
+      "pattern": "^(cloud|edge:[A-Za-z0-9_-]{1,64})$"
+    },
+    "exp": {
+      "description": "Expiry, seconds since the epoch. The robot drops to SAFE when it passes.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "seq": {
+      "description": "Monotonic counter of the lease. The robot ignores a lease with a seq not newer than the one it holds.",
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

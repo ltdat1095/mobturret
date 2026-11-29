@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/api_error.dart';
 import '../../core/config.dart';
 import '../../shared/widgets.dart';
+import '../control/control_screen.dart';
 import 'mode_status.dart';
 import 'models.dart';
 import 'turrets_api.dart';
@@ -111,6 +112,19 @@ class _RobotDetailScreenState extends ConsumerState<RobotDetailScreen> {
             'Firmware ${r?.firmwareVersion ?? t.firmwareVersion}',
             style: theme.textTheme.bodySmall,
           ),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          key: const Key('open-control'),
+          icon: const Icon(Icons.sports_esports),
+          label: const Text('Control (live video)'),
+          onPressed: t.online
+              ? () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ControlScreen(robotId: t.robotId),
+                  ),
+                )
+              : null,
+        ),
         const Divider(height: 32),
         Text('Mode', style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),

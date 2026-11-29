@@ -70,9 +70,12 @@ Desired parse(const json& j, int64_t version) {
         d.rules.match_phase = m.get<std::string>();
       }
     }
-    if (r.contains("hp") && !r["hp"].is_null() &&
-        !(r["hp"].is_number_integer() && r["hp"].get<int64_t>() >= 0))
-      throw std::invalid_argument("rules.hp must be a non-negative integer or null");
+    if (r.contains("hp") && !r["hp"].is_null()) {
+      const json& h = r["hp"];
+      if (!(h.is_number_integer() && h.get<int64_t>() >= 0 && h.get<int64_t>() <= UINT32_MAX))
+        throw std::invalid_argument("rules.hp must be a non-negative integer or null");
+      d.rules.hp = h.get<uint32_t>();
+    }
     if (r.contains("no_fire_on_human")) {
       if (!r["no_fire_on_human"].is_boolean()) throw std::invalid_argument("rules.no_fire_on_human must be boolean");
       d.rules.no_fire_on_human = r["no_fire_on_human"].get<bool>();

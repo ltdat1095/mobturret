@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mobturret.local/contracts/rtc/dc-control.schema.json",
+  "title": "Data channel `control` (unordered, maxRetransmits 0)",
+  "description": "Stale packets are dropped, never retransmitted. app → robot: `aim` (turret rates + track drive) at 20 Hz for the whole session (zero vector when idle — it is also the dead-man heartbeat). robot → app: `status` at ~10 Hz. One JSON text message per packet.",
+  "oneOf": [
+    {
+      "title": "aim (app → robot): turret rates + track drive",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "type",
+        "seq",
+        "ts_ms",
+        "yaw",
+        "pitch"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "../mqtt/common.schema.json#/$defs/schema_v"
+        },
+        "type": {
+          "const": "aim"
+        },
+        "seq": {
+          "description": "Per-session counter from 1. The robot ignores an `aim` whose seq is not greater than the last one it used (reordering).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "ts_ms": {
+          "$ref": "../mqtt/common.schema.json#/$defs/ts_ms"
+        },
+        "yaw": {
+          "description": "Yaw rate, normalised: -1 = full speed left, +1 = full speed right. The robot maps it onto its own speed cap (gun_bot/SERVO_SETUP.md §0); the app never sends absolute speeds or positions.",
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "pitch": {
+          "description": "Pitch rate, normalised: -1 = full speed down, +1 = full speed up.",
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "throttle": {
+          "description": "Track drive, normalised: -1 = full reverse, +1 = full forward. The robot maps it onto its own speed cap. Optional for turret-only clients (missing = 0).",
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "turn": {
+          "description": "Hull turn, normalised: -1 = full left (counter-clockwise from above), +1 = full right. Missing = 0.",
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        }
+      }
+    },
+    {
+      "title": "status (robot → app)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "type",
+        "ts_ms",
+        "mode",
+        "armed",
+        "controller",
+        "lease_exp_ms",
+        "yaw_cdeg",
+        "pitch_cdeg"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "../mqtt/common.schema.json#/$defs/schema_v"
+        },
+        "type": {
+          "const": "status"
+        },
+        "ts_ms": {
+          "$ref": "../mqtt/common.schema.json#/$defs/ts_ms"
+        },
+        "mode": {
+          "$ref": "../mqtt/common.schema.json#/$defs/mode"
+        },
+        "armed": {
+          "type": "boolean"
+        },
+        "controller": {
+          "$ref": "../mqtt/common.schema.json#/$defs/controller"
+        },
+        "lease_exp_ms": {
+          "description": "Expiry of the lease the robot currently accepts from this peer; 0 = none (aim is ignored).",
+          "type": "integer",
+          "minimum": 0
+        },
+        "yaw_cdeg": {
+          "$ref": "../mqtt/common.schema.json#/$defs/cdeg"
+        },
+        "pitch_cdeg": {
+          "$ref": "../mqtt/common.schema.json#/$defs/cdeg"
+        },
+        "ammo_left": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "cooldown_remaining_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pose": {
+          "description": "Hull pose in the arena frame when the robot knows it (arena_sim in simulation; markers / odometry on hardware).",
+          "$ref": "../arena/common.schema.json#/$defs/pose"
+        },
+        "hp": {
+          "description": "rules.hp the robot currently enforces; null outside a match.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "match_phase": {
+          "description": "rules.match_phase the robot currently enforces; null outside a match.",
+          "enum": [
+            null,
+            "LOBBY",
+            "READY_CHECK",
+            "COUNTDOWN",
+            "LIVE",
+            "PAUSED",
+            "ENDED"
+          ]
+        }
+      }
+    }
+  ]
+}

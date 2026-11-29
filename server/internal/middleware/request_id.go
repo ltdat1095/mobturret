@@ -53,6 +53,13 @@ const (
 	CodeEmailTaken       = "EMAIL_TAKEN"
 	CodeInvalidClaim     = "INVALID_CLAIM"
 	CodeAlreadyClaimed   = "ALREADY_CLAIMED"
+	CodeRobotOffline     = "ROBOT_OFFLINE"
+	CodeLeaseHeld        = "LEASE_HELD"
+	CodeRoomFull         = "ROOM_FULL"
+	CodeRoomNotJoinable  = "ROOM_NOT_JOINABLE"
+	CodeRobotBusy        = "ROBOT_BUSY"
+	CodeNotHost          = "NOT_HOST"
+	CodeNotEnoughPlayers = "NOT_ENOUGH_PLAYERS"
 	CodeInternal         = "INTERNAL"
 )
 

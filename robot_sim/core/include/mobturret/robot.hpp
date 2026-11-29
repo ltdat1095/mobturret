@@ -45,6 +45,33 @@ class Robot {
   bool target(int16_t yaw_cdeg, int16_t pitch_cdeg);  // false = ignored (mode / e-stop)
   void estop();
 
+  // The controller lease gate (design.md §3.3). While a gate is set, fire
+  // and target are refused with NO_LEASE unless it returns true.
+  void set_lease_gate(std::function<bool()> gate);
+
+  // Lease lost or expired: drop to SAFE and disarm (ARENA.md §5).
+  void force_safe(const std::string& why);
+
+  // Live state for the real-time plane's `status` message.
+  struct Snapshot {
+    Mode mode;
+    bool armed;
+    std::optional<uint32_t> ammo_left;
+    uint32_t cooldown_remaining_ms;
+    int16_t yaw_cdeg;
+    int16_t pitch_cdeg;
+    std::optional<uint32_t> hp;               // rules.hp; nullopt = null / absent
+    std::optional<std::string> match_phase;   // rules.match_phase; nullopt = standalone
+    bool drive_allowed = false;               // see drive_allowed()
+  };
+  Snapshot snapshot();
+
+  // Track drive gate (tank hull): lease, MANUAL, no e-stop, and the match
+  // rules (hp > 0, match_phase absent or LIVE). The drive itself does not go
+  // through the TurretBackend: the bridge applies it (sim: arena_sim
+  // integrates it; real robot: the track controller).
+  bool drive_allowed();
+
   // Call periodically (e.g. every 50 ms): fault alerts, telemetry, 1 Hz reported.
   void tick();
 

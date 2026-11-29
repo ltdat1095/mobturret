@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "ts_ms": 1795737600300,
+  "robots": [
+    {
+      "robot_id": "3f2b8c1e-9a4d-4c6b-8e2f-1a2b3c4d5e6f",
+      "x_m": -2.5,
+      "z_m": -3.0,
+      "heading_cdeg": 4500
+    }
+  ]
+}
