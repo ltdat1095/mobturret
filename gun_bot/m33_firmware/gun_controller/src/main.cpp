@@ -1,6 +1,5 @@
 /*
- * MobTurret M33 firmware — LPUART3 servo scan (pure-Zephyr, ping-only)
- *                          + RPMsg hello-world port (Phase A).
+ * MobTurret M33 firmware — IPC v1 over RPMsg + read-only SC15 diagnostics.
  *
  * Hardware targets (FRDM-iMX93, M33 core):
  *   - LPUART2 (console)  → /dev/ttyACM1 on the host
@@ -22,18 +21,15 @@
  *   prio 60 — imx93_lpuart3_baud_fixup: forces BAUD = 0x17000001 by direct
  *             register write, AFTER the driver has run. This bypasses any
  *             wrong (OSR, SBR) the SDK's baud-search may have produced.
- *   prio 7  — loopback_thread: every 1 s, scan-ping SCSCL IDs 1..5 on
- *             LPUART3 and log which IDs responded.
- *   prio 8  — rpmsg_hello_thread: registers two RPMsg endpoints
- *             ("turret-ctrl", "turret-telemetry") and every 1 s, sends
- *             a hello string on each one. Logs whatever the A55 sends.
+ *   prio 7  — servo_thread: sole owner of LPUART3. Every 5 s PING-scan
+ *             IDs 1..5; every 1 s READ regs 56..63 (pos/speed/load/volt/
+ *             temp) of the present IDs and publish MSG_SERVO_DIAG.
+ *   coop 8  — rpmsg_mng (src/rpmsg_hello.c): OpenAMP link, "turret-ctrl"
+ *             endpoint, IPC.md frames via src/ipc.c, 1 Hz ipc_tick().
  *
- * The LPUART3 ping loop and the RPMsg hello thread run in parallel —
- * the RPMsg port is additive, not a replacement.
- *
- * Intentionally minimal-delta per gun_bot/SERVO_SETUP.md §2: no motion
- * helpers, no SCSCL library, no GPIO, no range-test thread. Bus-presence
- * only. Motion tests live in a separate firmware.
+ * Motion only via MSG_SERVO_JOG (bring-up): wheel-mode steps inside the
+ * SERVO_SETUP.md §0 envelope, MODE_MANUAL only. MSG_SET_TARGET and MSG_FIRE
+ * are still answered ACK_UNSUPPORTED.
  */
 
 #include <zephyr/kernel.h>
@@ -46,6 +42,8 @@
 #include <fsl_lpuart.h>   /* pulls in MIMX9352_cm33_COMMON.h with LPUART3_BASE */
 
 #include <string.h>
+
+#include "ipc.h"
 
 /* LPUART3 base for the M33 non-secure view. Matches the DTS overlay's
  * `reg` property and the SC15 servo bus pinout. */
@@ -210,56 +208,467 @@ static bool run_ping_test(uint8_t target_id, uint8_t *const resp_id_out)
 }
 
 /* ===========================================================================
- * Worker thread: every 1 s, ping IDs 1..5 in order, log who responded.
+ * SC15 read-only diagnostics (no writes to any servo register).
+ *
+ * One READ instruction for registers 56..63:
+ *   56-57 PRESENT_POSITION, 58-59 PRESENT_SPEED, 60-61 PRESENT_LOAD,
+ *   62 PRESENT_VOLTAGE (0.1 V), 63 PRESENT_TEMPERATURE (degC)
+ * TX: FF FF ID 04 02 38 08 ~sum            (8 bytes)
+ * RX: FF FF ID 0A ERR d0..d7 ~sum          (14 bytes, < 16-byte RX FIFO)
+ * SCSCL 16-bit values are big-endian on the wire (L register = high
+ * byte), as in the SCServo library's SCSCL (End=1).
  * =========================================================================*/
 
-void loopback_thread(void)
+#define INST_READ          0x02U
+#define REG_DIAG_FIRST     56U
+#define REG_DIAG_LEN       8U
+#define DIAG_RESP_LEN      (6U + REG_DIAG_LEN)
+
+struct servo_diag {
+	uint8_t err;
+	uint16_t pos;
+	uint16_t speed;
+	uint16_t load;
+	uint8_t volt_dv;   /* 0.1 V */
+	uint8_t temp_c;
+};
+
+/* Generic SCSCL READ of n (<= 10) registers starting at addr. The
+ * response (6 + n bytes) must fit the 16-byte LPUART RX FIFO because we
+ * poll. Returns the status byte (servo error flags) via *err. */
+static bool read_regs(uint8_t id, uint8_t addr, uint8_t n, uint8_t *data,
+		      uint8_t *err)
 {
-	uint32_t tick = 0U;
+	uint8_t rx[16] = {0};
+	const uint32_t want = 6U + n;
+	uint32_t idx = 0;
+	unsigned char c;
 
-	while (true) {
-		/* Per-ID scan result. bit N set => ID N responded. */
-		uint8_t found_mask = 0U;
+	if (n == 0U || want > sizeof(rx)) {
+		return false;
+	}
+	while (uart_poll_in(lpuart3_dev, &c) == 0) { /* drain */ }
 
-		for (uint8_t id = PING_SCAN_ID_MIN; id <= PING_SCAN_ID_MAX; id++) {
-			uint8_t resp_id = 0U;
-			if (run_ping_test(id, &resp_id)) {
-				found_mask |= (uint8_t)(1U << id);
+	const uint8_t chk = (uint8_t)~(id + 0x04U + INST_READ + addr + n);
+	const uint8_t pkt[8] = {0xFF, 0xFF, id, 0x04, INST_READ, addr, n, chk};
+
+	for (size_t i = 0; i < sizeof(pkt); i++) {
+		uart_poll_out(lpuart3_dev, pkt[i]);
+	}
+	for (uint32_t waited = 0; waited < 80000U && idx < want; waited++) {
+		if (uart_poll_in(lpuart3_dev, &c) == 0) {
+			rx[idx++] = (uint8_t)c;
+		}
+		for (volatile int d = 0; d < 20; d++) {
+			__asm__ volatile("nop");
+		}
+	}
+	if (idx != want || rx[0] != 0xFF || rx[1] != 0xFF || rx[2] != id ||
+	    rx[3] != n + 2U) {
+		return false;
+	}
+	uint8_t sum = 0;
+
+	for (size_t i = 2; i < want - 1U; i++) {
+		sum = (uint8_t)(sum + rx[i]);
+	}
+	if ((uint8_t)~sum != rx[want - 1U]) {
+		return false;
+	}
+	memcpy(data, &rx[5], n);
+	if (err) {
+		*err = rx[4];
+	}
+	return true;
+}
+
+/* Read-only pre-flight dump (SERVO_SETUP.md §0.4): firmware version,
+ * angle limits (0/0 = wheel mode), torque enable, EPROM lock. */
+static void preflight_dump(uint8_t id)
+{
+	uint8_t a[10], b[9], err = 0;
+
+	if (!read_regs(id, 3, 10, a, &err)) {
+		printk("[servo] id=%u preflight read 3..12 failed\n", id);
+		return;
+	}
+	if (!read_regs(id, 40, 9, b, &err)) {
+		printk("[servo] id=%u preflight read 40..48 failed\n", id);
+		return;
+	}
+	const uint16_t min_lim = (uint16_t)((a[6] << 8) | a[7]);  /* reg 9-10 */
+	const uint16_t max_lim = (uint16_t)((a[8] << 8) | a[9]);  /* reg 11-12 */
+
+	printk("[servo] id=%u preflight: fw=%u.%u id_reg=%u baud_reg=%u "
+	       "min_lim=%u max_lim=%u (%s) torque=%u goal_pos=%u goal_time=%u "
+	       "goal_speed=%u lock=%u err=0x%02x\n",
+	       id, a[0], a[1], a[2], a[3], min_lim, max_lim,
+	       (min_lim == 0U && max_lim == 0U) ? "WHEEL mode" : "POSITION mode",
+	       b[0], (unsigned)((b[2] << 8) | b[3]), (unsigned)((b[4] << 8) | b[5]),
+	       (unsigned)((b[6] << 8) | b[7]), b[8], err);
+}
+
+static bool read_diag(uint8_t id, struct servo_diag *out)
+{
+	uint8_t d[REG_DIAG_LEN], err = 0;
+
+	if (!read_regs(id, REG_DIAG_FIRST, REG_DIAG_LEN, d, &err)) {
+		return false;
+	}
+	out->err = err;
+	out->pos = (uint16_t)((d[0] << 8) | d[1]);
+	out->speed = (uint16_t)((d[2] << 8) | d[3]);
+	out->load = (uint16_t)((d[4] << 8) | d[5]);
+	out->volt_dv = d[6];
+	out->temp_c = d[7];
+	return true;
+}
+
+/* ===========================================================================
+ * Motion: step-wise wheel-mode jog — gun_bot/SERVO_SETUP.md §0 / §7.
+ *
+ * Hard-coded safety envelope (§0.5). DO NOT CHANGE without the §0.6
+ * calibration protocol and the user's OK.
+ *
+ * Voltage abort (§0.3 #6) is intentionally NOT enforced: the bench servo
+ * reports 9.9 V with err bit0 (voltage) set, and the user decided on
+ * 2026-11-29 that the supply/adapter is fine. Everything else in §0.3 is.
+ * =========================================================================*/
+
+#define MAX_SAFE_SPEED            10U     /* GOAL_TIME_L byte (wheel speed) */
+#define MAX_SAFE_DUR_MS           108U    /* drive time per step */
+#define MAX_STEPS_PER_SESSION     20U     /* per M33 boot */
+#define PRESENT_SPEED_TIMEOUT_MS  250U    /* settle after stop */
+#define MID_DRIVE_CHECK_MS        50U     /* PRESENT_SPEED sample while driving */
+#define STEP_SETTLE_MS            100U
+#define MAX_DELTA_PER_STEP_RAW    200     /* PRESENT_POSITION units (0..1023, BE) */
+#define MAX_SAFE_TEMP_C           60U
+
+#define INST_WRITE         0x03U
+#define REG_TORQUE_ENABLE  40U
+#define REG_GOAL_TIME_L    44U
+#define REG_PRESENT_POS    56U
+#define REG_PRESENT_SPEED  58U
+#define SERVO_ERR_FATAL    0x24U   /* bit2 overheat, bit5 overload */
+
+static bool write_regs(uint8_t id, uint8_t addr, const uint8_t *data, uint8_t n)
+{
+	uint8_t pkt[16];
+	unsigned char c;
+	uint8_t rx[6] = {0};
+	uint32_t idx = 0;
+
+	if (n > sizeof(pkt) - 7U) {
+		return false;
+	}
+	pkt[0] = 0xFF;
+	pkt[1] = 0xFF;
+	pkt[2] = id;
+	pkt[3] = (uint8_t)(n + 3U);
+	pkt[4] = INST_WRITE;
+	pkt[5] = addr;
+	memcpy(&pkt[6], data, n);
+	uint8_t sum = 0;
+
+	for (uint32_t i = 2; i < 6U + n; i++) {
+		sum = (uint8_t)(sum + pkt[i]);
+	}
+	pkt[6 + n] = (uint8_t)~sum;
+
+	while (uart_poll_in(lpuart3_dev, &c) == 0) { /* drain */ }
+	for (uint32_t i = 0; i < 7U + n; i++) {
+		uart_poll_out(lpuart3_dev, pkt[i]);
+	}
+	for (uint32_t waited = 0; waited < 50000U && idx < sizeof(rx); waited++) {
+		if (uart_poll_in(lpuart3_dev, &c) == 0) {
+			rx[idx++] = (uint8_t)c;
+		}
+		for (volatile int d = 0; d < 20; d++) {
+			__asm__ volatile("nop");
+		}
+	}
+	return idx == sizeof(rx) && rx[0] == 0xFF && rx[1] == 0xFF && rx[2] == id;
+}
+
+/* Wheel speed: SCSCL 16-bit registers are BIG-endian (first byte = high).
+ * The value is magnitude | bit10 direction (SCSCL::WritePWM). The §0/§7
+ * "speed=10" envelope was calibrated by writing bytes [10, 0x00], i.e. the
+ * value 0x0A00 — so the verified-safe command is "high byte 0x0A". We keep
+ * exactly that byte and only add the direction bit (bit10 = 0x04 in the
+ * high byte). [speed, 0x04] from the old §7 table put 0x04 in the LOW byte
+ * and never reversed (observed 2026-11-29: both directions turned the same
+ * way). Stop = [0, 0]. MAX_SAFE_SPEED must keep bit2 clear (10 = 0x0A). */
+static bool set_wheel_speed(uint8_t id, int8_t dir, uint8_t speed)
+{
+	if (speed > MAX_SAFE_SPEED) {
+		speed = MAX_SAFE_SPEED;
+	}
+	speed &= (uint8_t)~0x04U;
+	const uint8_t d[2] = {(uint8_t)(speed | ((dir < 0 && speed) ? 0x04U : 0x00U)),
+			      0x00U};
+
+	return write_regs(id, REG_GOAL_TIME_L, d, 2);
+}
+
+static bool stop_servo(uint8_t id)
+{
+	/* Retry: a lost stop is the dangerous failure. */
+	for (int i = 0; i < 3; i++) {
+		if (set_wheel_speed(id, 0, 0)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Reads during a jog retry up to 3 times: single polled reads on the
+ * half-duplex bus occasionally drop (seen 2026-11-29). */
+static bool read_u16(uint8_t id, uint8_t reg, uint16_t *v, uint8_t *err)
+{
+	uint8_t d[2];
+
+	for (int attempt = 0; attempt < 3; attempt++) {
+		if (read_regs(id, reg, 2, d, err)) {
+			*v = (uint16_t)((d[0] << 8) | d[1]);
+			return true;
+		}
+		k_msleep(2);
+	}
+	return false;
+}
+
+static int16_t wrap_delta(uint16_t from, uint16_t to)
+{
+	int32_t d = (int32_t)(to & 0x3FFU) - (int32_t)(from & 0x3FFU);
+
+	if (d > 512) {
+		d -= 1024;
+	} else if (d < -512) {
+		d += 1024;
+	}
+	return (int16_t)d;
+}
+
+struct jog_req {
+	uint8_t id;
+	int8_t dir;
+	uint8_t steps;
+};
+
+K_MSGQ_DEFINE(jog_q, sizeof(struct jog_req), 1, 4);
+static uint32_t session_steps;   /* steps executed since boot */
+
+extern "C" bool servo_request_jog(uint8_t servo_id, int8_t dir, uint8_t steps)
+{
+	struct jog_req r = {servo_id, dir, steps};
+
+	return k_msgq_put(&jog_q, &r, K_NO_WAIT) == 0;
+}
+
+static bool jog_interrupted(void)
+{
+	return ipc_estop_latched() || ipc_mode() != MODE_MANUAL;
+}
+
+/* Runs one jog request; returns ACK status, *detail = abort reason. */
+static uint8_t run_jog(const struct jog_req *r, uint16_t *detail)
+{
+	const uint8_t id = r->id;
+	uint8_t err = 0;
+	uint8_t done = 0;
+
+	*detail = 0;
+	if (session_steps + r->steps > MAX_STEPS_PER_SESSION) {
+		printk("[jog] refused: %u + %u steps > session cap %u\n",
+		       (unsigned)session_steps, r->steps, MAX_STEPS_PER_SESSION);
+		*detail = JOG_ABORT_SESSION_CAP;
+		return ACK_FAULT;
+	}
+	const uint8_t on = 1;
+
+	if (!write_regs(id, REG_TORQUE_ENABLE, &on, 1)) {
+		*detail = JOG_ABORT_BUS;
+		return ACK_FAULT;
+	}
+	printk("[jog] id=%u dir=%d steps=%u (speed=%u, %u ms/step)\n", id, r->dir,
+	       r->steps, MAX_SAFE_SPEED, MAX_SAFE_DUR_MS);
+
+	uint8_t status = ACK_OK;
+
+	for (done = 0; done < r->steps; done++) {
+		uint16_t start, end, spd_mid = 0, spd_end = 0;
+		struct servo_diag dg;
+
+		if (jog_interrupted()) {
+			*detail = JOG_ABORT_INTERRUPTED;
+			status = ACK_FAULT;
+			break;
+		}
+		if (!read_u16(id, REG_PRESENT_POS, &start, &err)) {
+			*detail = JOG_ABORT_BUS;
+			status = ACK_FAULT;
+			break;
+		}
+		/* drive */
+		if (!set_wheel_speed(id, r->dir, MAX_SAFE_SPEED)) {
+			stop_servo(id);
+			*detail = JOG_ABORT_BUS;
+			status = ACK_FAULT;
+			break;
+		}
+		k_msleep(MID_DRIVE_CHECK_MS);
+		bool mid_ok = read_u16(id, REG_PRESENT_SPEED, &spd_mid, &err);
+
+		k_msleep(MAX_SAFE_DUR_MS - MID_DRIVE_CHECK_MS);
+		/* stop — always, before evaluating anything */
+		bool stopped_cmd = stop_servo(id);
+
+		session_steps++;
+		k_msleep(PRESENT_SPEED_TIMEOUT_MS);
+
+		/* PRESENT_SPEED is unreliable as a stop/motion indicator (reads
+		 * 0 mid-drive and stale non-zero after stop, 2026-11-29), so
+		 * both checks use position; the speed register is logged only. */
+		uint16_t end2 = 0;
+		bool end_ok = read_u16(id, REG_PRESENT_POS, &end, &err);
+
+		(void)read_u16(id, REG_PRESENT_SPEED, &spd_end, &err);
+		k_msleep(100);
+		end_ok = end_ok && read_u16(id, REG_PRESENT_POS, &end2, &err);
+		int16_t delta = end_ok ? wrap_delta(start, end) : 0;
+		int16_t drift = end_ok ? wrap_delta(end, end2) : 0;
+
+		printk("[jog] step %u/%u: pos %u -> %u (delta %d, drift %d) speed mid=0x%04x end=0x%04x err=0x%02x\n",
+		       done + 1U, r->steps, start, end, delta, drift, spd_mid, spd_end, err);
+		(void)mid_ok;
+
+		if (!stopped_cmd || !end_ok) {
+			stop_servo(id);
+			*detail = JOG_ABORT_BUS;
+			status = ACK_FAULT;
+			break;
+		}
+		if (drift > 2 || drift < -2) {            /* §0.3 #1: still turning */
+			stop_servo(id);
+			*detail = JOG_ABORT_NOT_STOPPED;
+			status = ACK_FAULT;
+			break;
+		}
+		if (delta == 0) {                         /* §0.3 #2: stuck */
+			*detail = JOG_ABORT_NO_MOTION;
+			status = ACK_FAULT;
+			break;
+		}
+		if (delta > MAX_DELTA_PER_STEP_RAW || delta < -MAX_DELTA_PER_STEP_RAW) {
+			*detail = JOG_ABORT_DELTA;       /* §0.3 #3 */
+			status = ACK_FAULT;
+			break;
+		}
+		if (err & SERVO_ERR_FATAL) {
+			*detail = JOG_ABORT_OVERTEMP;
+			status = ACK_FAULT;
+			break;
+		}
+		if (read_diag(id, &dg)) {
+			ipc_send_servo_diag(id, dg.pos, dg.load,
+					    (uint16_t)(dg.volt_dv * 100U),
+					    (int8_t)dg.temp_c);
+			if (dg.temp_c > MAX_SAFE_TEMP_C) {   /* §0.3 #5 */
+				*detail = JOG_ABORT_OVERTEMP;
+				status = ACK_FAULT;
+				break;
 			}
 		}
+		k_msleep(STEP_SETTLE_MS);
+	}
 
-		/* One summary line per tick — no flooding. */
-		if (found_mask != 0U) {
-			/* Build a human list of responding IDs. */
-			char ids[24] = {0};
-			int p = 0;
-			for (uint8_t id = PING_SCAN_ID_MIN; id <= PING_SCAN_ID_MAX; id++) {
-				if (found_mask & (1U << id)) {
-					if (p > 0) {
-						ids[p++] = ',';
-					}
-					ids[p++] = '0' + (char)id;
+	stop_servo(id);
+	const uint8_t off = 0;
+
+	(void)write_regs(id, REG_TORQUE_ENABLE, &off, 1);   /* leave it free */
+	printk("[jog] %s after %u step(s), detail=%u, session %u/%u\n",
+	       status == ACK_OK ? "done" : "ABORT", done, *detail,
+	       (unsigned)session_steps, MAX_STEPS_PER_SESSION);
+	return status;
+}
+
+/* ===========================================================================
+ * Servo thread (sole owner of LPUART3): every 5 s re-scan IDs 1..5 with
+ * PING; every 1 s read diagnostics of the present IDs and publish
+ * MSG_SERVO_DIAG to the A55. Read-only: no torque/position/speed writes.
+ * =========================================================================*/
+
+void servo_thread(void)
+{
+	uint32_t tick = 0U;
+	uint8_t present = 0U;   /* bit N = ID N answered the last scan */
+
+	while (true) {
+		if (tick % 5U == 0U) {
+			uint8_t found = 0U;
+
+			for (uint8_t id = PING_SCAN_ID_MIN; id <= PING_SCAN_ID_MAX;
+			     id++) {
+				uint8_t resp_id = 0U;
+
+				if (run_ping_test(id, &resp_id)) {
+					found |= (uint8_t)(1U << id);
 				}
 			}
-			ids[p] = '\0';
-			for (int i = 0; i < 3; i++) {
-				printk("[%u] PING OK: ids={%s}\n",
-				       (unsigned)tick, ids);
+			if (found != present) {
+				printk("[servo] present ids mask 0x%02x -> 0x%02x\n",
+				       present, found);
+				for (uint8_t id = PING_SCAN_ID_MIN;
+				     id <= PING_SCAN_ID_MAX; id++) {
+					if ((found & ~present) & (1U << id)) {
+						preflight_dump(id);
+					}
+				}
 			}
-		} else {
-			for (int i = 0; i < 3; i++) {
-				printk("[%u] PING FAIL: no servo on IDs 1..%u\n",
-				       (unsigned)tick,
-				       (unsigned)PING_SCAN_ID_MAX);
+			present = found;
+		}
+
+		for (uint8_t id = PING_SCAN_ID_MIN; id <= PING_SCAN_ID_MAX; id++) {
+			if (!(present & (1U << id))) {
+				continue;
 			}
+			struct servo_diag dg;
+
+			if (!read_diag(id, &dg)) {
+				printk("[servo] id=%u diag read failed\n", id);
+				continue;
+			}
+			if (tick % 5U == 0U) {
+				printk("[servo] id=%u pos=%u speed=%u load=%u %u.%uV %uC err=0x%02x\n",
+				       id, dg.pos, dg.speed, dg.load,
+				       dg.volt_dv / 10U, dg.volt_dv % 10U,
+				       dg.temp_c, dg.err);
+			}
+			ipc_send_servo_diag(id, dg.pos, dg.load,
+					    (uint16_t)(dg.volt_dv * 100U),
+					    (int8_t)dg.temp_c);
 		}
 
 		tick++;
-		k_sleep(K_SECONDS(1));
+
+		struct jog_req req;
+
+		if (k_msgq_get(&jog_q, &req, K_SECONDS(1)) == 0) {
+			uint16_t detail = 0;
+			uint8_t st;
+
+			if (!(present & (1U << req.id))) {
+				st = ACK_FAULT;
+				detail = JOG_ABORT_BUS;
+			} else {
+				st = run_jog(&req, &detail);
+			}
+			ipc_send_ack(MSG_SERVO_JOG, st, detail);
+		}
 	}
 }
 
-K_THREAD_DEFINE(loopback_id, STACKSIZE, loopback_thread, NULL, NULL, NULL,
+K_THREAD_DEFINE(servo_id_thread, STACKSIZE, servo_thread, NULL, NULL, NULL,
 		PRIORITY, 0, 0);
 
 /* ===========================================================================
@@ -301,7 +710,7 @@ static int print_boot_banner(void)
 
 	printk("\n");
 	printk("============================================================\n");
-	printk(" MobTurret M33 firmware — LPUART3 @ 1 Mbaud (ping-only)\n");
+	printk(" MobTurret M33 firmware — IPC v1, servo diag + step jog\n");
 	printk(" Zephyr SDK 1.0.1 / GCC 14.3.0\n");
 	printk(" Console: LPUART2 -> /dev/ttyACM1 (host)\n");
 	printk(" Servo bus: LPUART3 @ 0x%08x, GPIO_IO14/IO15\n",

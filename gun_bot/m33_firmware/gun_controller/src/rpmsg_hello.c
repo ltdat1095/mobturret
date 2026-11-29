@@ -17,9 +17,9 @@
  *      virtio0.turret-ctrl.-1.<addr>
  *   5. loop: each MU kick -> process all vrings
  *
- * Phase-0 behaviour: "turret-ctrl" echoes every message back
- * verbatim, so the A55 can verify the link end to end. The real
- * IPC.md handlers replace the echo in R1.
+ * Every inbound message on "turret-ctrl" is an IPC.md frame and goes
+ * to ipc_on_rx() (src/ipc.c); ipc_transport_send() sends frames back
+ * on the same endpoint. The thread also runs ipc_tick() at 1 Hz.
  */
 
 #include <zephyr/kernel.h>
@@ -35,6 +35,8 @@
 #include <addr_translation.h>
 
 #include <string.h>
+
+#include "ipc.h"
 
 #define SHM_START_ADDR DT_REG_ADDR(DT_CHOSEN(zephyr_ipc_shm))
 #define SHM_SIZE       DT_REG_SIZE(DT_CHOSEN(zephyr_ipc_shm))
@@ -66,8 +68,6 @@ static struct rpmsg_endpoint ctrl_ept;
 
 static K_SEM_DEFINE(kick_sem, 0, 1);
 
-static volatile uint32_t rx_count;
-
 static void platform_ipm_callback(const struct device *dev, void *context,
 				  uint32_t id, volatile void *data)
 {
@@ -85,23 +85,20 @@ static int mailbox_notify(void *priv, uint32_t id)
 	return 0;
 }
 
-/* Phase 0: echo. Runs in the rpmsg_mng thread (inside
- * rproc_virtio_notified), so keep it short. */
 static int ctrl_rx_cb(struct rpmsg_endpoint *ept, void *data, size_t len,
 		      uint32_t src, void *priv)
 {
+	ARG_UNUSED(ept);
 	ARG_UNUSED(src);
 	ARG_UNUSED(priv);
 
-	rx_count++;
-	printk("[rpmsg] rx #%u len=%u\n", (unsigned)rx_count, (unsigned)len);
-
-	int ret = rpmsg_send(ept, data, len);
-
-	if (ret < 0) {
-		printk("[rpmsg] echo failed: %d\n", ret);
-	}
+	ipc_on_rx((const uint8_t *)data, len);
 	return RPMSG_SUCCESS;
+}
+
+int ipc_transport_send(const uint8_t *buf, size_t len)
+{
+	return rpmsg_send(&ctrl_ept, buf, (int)len);
 }
 
 static void ctrl_unbind_cb(struct rpmsg_endpoint *ept)
@@ -221,10 +218,19 @@ static void rpmsg_mng_task(void *a, void *b, void *c)
 	}
 	printk("[rpmsg] LINK UP: endpoint " CTRL_EPT_NAME " addr=0x%x\n",
 	       (unsigned)ctrl_ept.addr);
+	ipc_link_up();
+
+	uint32_t next_tick = k_uptime_get_32() + 1000U;
 
 	while (true) {
-		if (k_sem_take(&kick_sem, K_FOREVER) == 0) {
+		if (k_sem_take(&kick_sem, K_MSEC(100)) == 0) {
 			rproc_virtio_notified(rvdev.vdev, RSC_NOTIFY_ID_ANY);
+		}
+		uint32_t now = k_uptime_get_32();
+
+		if ((int32_t)(now - next_tick) >= 0) {
+			next_tick = now + 1000U;
+			ipc_tick(now);
 		}
 	}
 }

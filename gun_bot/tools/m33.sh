@@ -269,34 +269,16 @@ REMOTE
 }
 
 run_helloworld() {
-    # RPMsg echo test: bind rpmsg_char to the M33's "turret-ctrl" channel
-    # and check that 20 messages come back verbatim (Phase-0 echo firmware).
+    # IPC.md protocol self-test: copy gun_bot_controller/tools/ipc_tool.py to
+    # the board and run `selftest` against the M33's "turret-ctrl" channel.
     ((DO_HELLOWORLD)) || return 0
-    say "A55 RPMsg echo test (turret-ctrl)"
-    board 'bash -s' <<'REMOTE' 2>&1 | sed 's/^/    /'
-sleep 1
-D=$(ls -d /sys/bus/rpmsg/devices/*turret-ctrl* 2>/dev/null | head -1)
-[ -n "$D" ] || { echo "FAIL: no turret-ctrl channel (M33 did not announce it)"; exit 0; }
-modprobe rpmsg_char 2>/dev/null
-before=$(ls /dev/rpmsg[0-9]* 2>/dev/null)
-echo rpmsg_chrdev > "$D/driver_override"
-echo "$(basename "$D")" > /sys/bus/rpmsg/drivers/rpmsg_chrdev/bind 2>/dev/null
-sleep 0.5
-dev=$(ls /dev/rpmsg[0-9]* 2>/dev/null | grep -vxF "$before" | head -1)
-[ -n "$dev" ] || dev=$(ls /dev/rpmsg[0-9]* 2>/dev/null | tail -1)
-python3 - "$dev" <<'PY'
-import os, select, sys
-fd = os.open(sys.argv[1], os.O_RDWR)
-ok = 0
-for i in range(20):
-    msg = b"echo-%02d" % i
-    os.write(fd, msg)
-    r, _, _ = select.select([fd], [], [], 1.0)
-    if r and os.read(fd, 512) == msg:
-        ok += 1
-print("%s: echo %d/20 %s" % (sys.argv[1], ok, "PASS" if ok == 20 else "FAIL"))
-PY
-REMOTE
+    say "A55 IPC self-test (turret-ctrl)"
+    local tool="$REPO/gun_bot_controller/tools/ipc_tool.py"
+    [ -f "$tool" ] || { warn "missing $tool -- skipping"; return 0; }
+    "$SCP_BIN" "${SSH_OPTS[@]}" "$tool" "root@$HOST:/tmp/ipc_tool.py" >/dev/null 2>&1 \
+        || { warn "could not copy ipc_tool.py to the board"; return 0; }
+    sleep 1
+    ssh_ "timeout 60 python3 /tmp/ipc_tool.py selftest" 2>&1 | sed 's/^/    /'
 }
 
 # --------------------------------------------------------------------------

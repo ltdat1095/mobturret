@@ -398,7 +398,34 @@ registers (MIN_ANGLE_LIMIT_L=9, MAX_ANGLE_LIMIT_L=11):
   controlled speed. Used for the gun_bot's "spin the blaster" /
   "track a target" use cases.
 
-### Speed encoding (wheel mode)
+### ⚠ Correction 2026-11-29 — byte order and the real "speed=10"
+
+SCSCL 16-bit registers are **big-endian** (first byte = high byte;
+SCServo `SCSCL` uses `End=1`). Confirmed on the bench: PRESENT_POSITION
+decoded big-endian reads 0..1023 (e.g. 97), and the direction bit only
+works in the first byte. Consequences for everything below:
+
+- The bytes `[10, 0x00]` used for the "speed=10" envelope are the value
+  **0x0A00**, not 10 (≈ half of the 0..1023 magnitude range). The
+  §0 envelope is still the *physically* verified one — it was measured
+  with exactly these bytes — but "speed=10" is a byte value, not a
+  speed. Keep writing **high byte 0x0A, low byte 0x00**.
+- `[speed, 0x04]` puts bit 10 in the **low** byte and does **not**
+  reverse: both directions turned the same way (seen 2026-11-29).
+  Reverse = bit 10 in the **high** byte: `[0x0A | 0x04, 0x00]` =
+  `[0x0E, 0x00]`. Verified: +1 → position decreases, −1 → increases.
+- The "1° = 1218 units" / "5069..6912 units per step" figures come from
+  little-endian decoding; big-endian, one envelope step is **≈ 13–17
+  units** of 0..1023.
+- PRESENT_SPEED is unreliable as a motion/stop indicator (0 mid-drive,
+  stale non-zero after stop) — check motion and stop by position.
+- PRESENT_POSITION pins at **0** in part of the rotation (pot dead
+  zone): delta there is ~0 even while turning.
+
+The firmware implementation is `set_wheel_speed()` / `run_jog()` in
+`m33_firmware/gun_controller/src/main.cpp` (`MSG_SERVO_JOG`).
+
+### Speed encoding (wheel mode) — original 2026-07-13 notes (byte order wrong, see above)
 
 Speed commands go to **GOAL_TIME_L** (register 44) as **2 LE bytes**:
 

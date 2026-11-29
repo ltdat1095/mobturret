@@ -8,6 +8,27 @@ This file is the **M33-side implementation map**: which messages the
 M33 firmware currently handles, which it sends, and any M33-specific
 behaviour the canonical spec doesn't capture.
 
+## Status (2026-11-29)
+
+Implemented in `m33_firmware/gun_controller/src/ipc.c` (frames, CRC,
+seq, handlers) + `src/main.cpp` (servo thread). Verified on the board
+with `gun_bot_controller/tools/ipc_tool.py selftest` (15/15), run by
+`gun_bot/tools/m33.sh deploy` on every deploy.
+
+| Message | State |
+|---|---|
+| `PING` → `ACK` + `PONG`, `HEARTBEAT`, `MODE`, `CONFIG`, `EMERGENCY_STOP` | ✅ |
+| `SET_TARGET`, `FIRE` | ⏳ answered `ACK_UNSUPPORTED` (no angle calibration yet) |
+| `SERVO_JOG` (0x0010, bring-up) | ✅ wheel-mode steps inside the `SERVO_SETUP.md` §0 envelope, `MODE_MANUAL` only, ≤ 20 steps per M33 boot, torque off afterwards. `ipc_tool.py jog <id> <±1> <steps>` |
+| `SERVO_DIAG` | ✅ 1 Hz per present servo (pos/load/voltage/temp), read-only |
+| `HEARTBEAT` (out), `ALERT_SEQ_GAP`, `ALERT_WATCHDOG` (→ SAFE) | ✅ periodic traffic only while the host is active (rpmsg_char queues unboundedly with no reader) |
+| `TELEMETRY` | ⏳ needs the yaw/pitch mapping |
+
+Voltage abort (§0.3 #6) is not enforced: the bench servo reports 9.9 V
+with error bit 0 set; the user accepted the supply (2026-11-29).
+
+The tables below are the planned handler map.
+
 ## Inbound (A55 → M33)
 
 | `msg_id` | Name | M33 handler | Notes |

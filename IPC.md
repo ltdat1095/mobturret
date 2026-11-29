@@ -9,6 +9,11 @@ at `gun_bot/IPC.md` and `gun_bot_controller/IPC.md`.
 
 ## Transport
 
+> **As implemented (2026-11-29):** one RPMsg channel, **`turret-ctrl`**,
+> announced by the M33 and carrying both directions; the A55 binds
+> `rpmsg_char` to it (`gun_bot/RPMSG.md` §5). The two-channel naming
+> below is the original plan.
+
 - **Framework:** RPMsg over OpenAMP (i.MX93 supports it natively).
 - **Endpoints:** two virtio-backed RPMsg channels — `turret_host` (A55,
   source) and `turret_remote` (M33, sink). Notifications via hardware
@@ -60,6 +65,7 @@ never sends IDs < 0x0080. This lets a receiver sanity-check direction.
 | `0x0005` | `MSG_CONFIG` | flags (u32): bit 0 = video_capture_enabled, bits 1–31 reserved |
 | `0x0006` | `MSG_EMERGENCY_STOP` | empty (always FLAG_ACK) |
 | `0x0007` | `MSG_PING` | empty (always FLAG_ACK) |
+| `0x0010` | `MSG_SERVO_JOG` | servo_id (u8), dir (i8: +1/−1), steps (u8, 1..20), reserved (u8). **Bring-up only.** Requires `MODE_MANUAL`; the M33 runs the `gun_bot/SERVO_SETUP.md` §0.2 step protocol and replies `MSG_ACK` when done (`ACK_FAULT`, `detail` = abort reason: 1 bus, 2 not stopped, 3 no motion, 4 delta, 5 overtemp, 6 session cap, 7 interrupted; `ACK_BUSY` detail 7 if not in MANUAL / e-stopped) |
 
 ### M33 → A55 (`MSG_*_REMOTE_TO_HOST`)
 
