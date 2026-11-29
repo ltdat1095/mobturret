@@ -414,6 +414,9 @@ works in the first byte. Consequences for everything below:
   reverse: both directions turned the same way (seen 2026-11-29).
   Reverse = bit 10 in the **high** byte: `[0x0A | 0x04, 0x00]` =
   `[0x0E, 0x00]`. Verified: +1 → position decreases, −1 → increases.
+  Observed by the user (2026-11-29, servo ID 2 on the bench):
+  `jog 2 +1 3` = **3 discrete steps to the LEFT**, then stop;
+  `jog 2 -1 3` = **3 discrete steps to the RIGHT**, then stop.
 - The "1° = 1218 units" / "5069..6912 units per step" figures come from
   little-endian decoding; big-endian, one envelope step is **≈ 13–17
   units** of 0..1023.
