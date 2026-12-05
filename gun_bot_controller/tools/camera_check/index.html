@@ -1,0 +1,49 @@
+<!doctype html><meta charset=utf-8><title>viewer</title><video id=v autoplay muted playsinline></video><pre id=log></pre>
+<script>
+const q = new URLSearchParams(location.search);
+const API=q.get('api'), EMAIL=q.get('email'), PW=q.get('pw'), RID=q.get('rid'), RES=q.get('res');
+const t0=Date.now(); const L=[]; const log=m=>{const s=((Date.now()-t0)/1000).toFixed(1)+'s '+m; L.push(s); document.getElementById('log').textContent=L.join('\n');};
+const post=(b)=>fetch(RES,{method:'POST',body:JSON.stringify(b),mode:'no-cors'});
+(async()=>{
+  try{
+    const H={'Content-Type':'application/json'};
+    const tok=(await (await fetch(API+'/auth/login',{method:'POST',headers:H,body:JSON.stringify({email:EMAIL,password:PW})})).json()).token;
+    H.Authorization='Bearer '+tok;
+    const s=await (await fetch(`${API}/turrets/${RID}/rtc-session`,{method:'POST',headers:H,body:'{}'})).json();
+    const sig=API+s.signaling.url; let lease=s.lease;
+    const pc=new RTCPeerConnection({iceServers:[]});
+    let frames=0, w=0, h=0, open=false, first=null;
+    pc.oniceconnectionstatechange=()=>log('ice '+pc.iceConnectionState);
+    pc.onconnectionstatechange=()=>log('conn '+pc.connectionState);
+    pc.ondatachannel=e=>{log('datachannel '+e.channel.label); if(e.channel.label==='fire'){e.channel.onopen=()=>{e.channel.send(JSON.stringify({v:1,type:'lease',lease}));open=true;};}};
+    const v=document.getElementById('v');
+    pc.ontrack=e=>{log('track '+e.track.kind); v.srcObject=e.streams[0]||new MediaStream([e.track]);
+      const step=()=>{ if(v.requestVideoFrameCallback) v.requestVideoFrameCallback((n,m)=>{frames++; w=m.width; h=m.height; if(first===null) first=(Date.now()-t0)/1000; step();}); }; step();};
+    await fetch(sig,{method:'POST',headers:H,body:JSON.stringify({v:1,type:'hello'})});
+    let since=0, answered=false;
+    const renew=setInterval(()=>fetch(`${API}/turrets/${RID}/lease`,{method:'POST',headers:H,body:JSON.stringify({session_id:s.session_id})}).then(r=>r.json()).then(j=>{if(j.lease){lease=j.lease;}}).catch(()=>{}),3000);
+    const end=Date.now()+40000;
+    while(Date.now()<end){
+      const o=await (await fetch(`${sig}?since=${since}`,{headers:H})).json();
+      if(o.error){log('poll error '+JSON.stringify(o.error)); }
+      if(o.next!==undefined) since=o.next;
+      for(const it of (o.items||[])){
+        const m=it.msg;
+        if(m.type==='offer'&&!answered){answered=true; log('offer: H264='+m.sdp.includes('H264')+' video='+m.sdp.includes('m=video'));
+          await pc.setRemoteDescription({type:'offer',sdp:m.sdp});
+          const a=await pc.createAnswer(); await pc.setLocalDescription(a);
+          await new Promise(r=>{ if(pc.iceGatheringState==='complete') r(); else {pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete')r();}; setTimeout(r,3000);} });
+          await fetch(sig,{method:'POST',headers:H,body:JSON.stringify({v:1,type:'answer',sdp:pc.localDescription.sdp})}); log('answer sent');
+        } else if(m.type==='candidate'&&m.candidate&&m.candidate.candidate){
+          try{await pc.addIceCandidate({candidate:m.candidate.candidate,sdpMid:m.candidate.sdp_mid||'0'});}catch(e){log('addIce '+e);}
+        }
+      }
+      if(frames>=60) break;
+      await new Promise(r=>setTimeout(r,200));
+    }
+    await new Promise(r=>setTimeout(r,3000));
+    clearInterval(renew);
+    await post({frames,w,h,first,dataChannelOpen:open,log:L});
+  }catch(e){ await post({error:String(e),log:L}); }
+})();
+</script>

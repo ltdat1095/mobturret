@@ -22,6 +22,7 @@
 #include "mobturret/robot.hpp"
 #include "mobturret/rtc_bridge.hpp"
 #include "mobturret/rtc_session.hpp"
+#include "mobturret/v4l2_camera.hpp"
 #include "mobturret/video.hpp"
 #include "mobturret/video_streamer.hpp"
 #include "mobturret/sim/arena_link.hpp"
@@ -96,8 +97,8 @@ int main(int argc, char** argv) {
       return 1;
     }
     backend = hw.get();
-    if (o.video) {
-      spdlog::warn("--backend rpmsg: no camera yet, video off");
+    if (o.video && o.camera.empty()) {
+      spdlog::warn("--backend rpmsg: no --camera, video off (the sim view would not match the real turret)");
       o.video = false;
     }
 #else
@@ -174,7 +175,17 @@ int main(int argc, char** argv) {
         h.muzzle_flash = steady_ms() < flash_until_ms.load();
         return h;
       };
-      if (link) {
+      if (!o.camera.empty()) {
+        std::string cam_err;
+        mobturret::V4l2CameraConfig cc;
+        cc.device = o.camera;
+        cc.fps = 30;
+        video_source = mobturret::make_v4l2_camera(cc, cam_err);
+        if (!video_source) {
+          spdlog::error("--camera: {}", cam_err);
+          return 1;
+        }
+      } else if (link) {
         video_source = std::make_unique<mobturret::sim::SimCamera>(
             [&link, id = o.robot_id] { return mobturret::sim::ArenaView{link->latest(), id, link->match()}; },
             [&turret] { return turret.read(); }, hud_fn);

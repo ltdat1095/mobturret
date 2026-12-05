@@ -109,6 +109,7 @@ diff against it.
 |---|---|---|
 | ctrl | `"turret-ctrl"` | **Live** — IPC.md frames, both directions (commands, ACK, alerts, heartbeats, `SERVO_DIAG`) |
 | telemetry | `"turret-telemetry"` | Not used — everything is multiplexed on `turret-ctrl` |
+| ethosu | `"rpmsg-ethosu-channel"` | **Live** (2026-12-05) — Linux `ethosu` driver protocol v0.2.0 served by `src/npu.c` (Ethos-U65); not IPC.md frames |
 
 The M33 creates the endpoint with `rpmsg_create_ept()`; the name
 service makes Linux create `virtio0.turret-ctrl.-1.1024`

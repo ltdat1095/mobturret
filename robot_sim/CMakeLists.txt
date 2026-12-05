@@ -42,6 +42,19 @@ if(MOBTURRET_ENABLE_VIDEO)
   endif()
 endif()
 
+# Real turret camera (UVC webcam via V4L2, MJPEG decoded with libjpeg). Linux only.
+option(MOBTURRET_ENABLE_V4L2 "Build the V4L2/MJPEG camera VideoSource (needs libjpeg)" ON)
+if(MOBTURRET_ENABLE_V4L2)
+  find_package(PkgConfig)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PkgConfig_FOUND)
+    pkg_check_modules(JPEG IMPORTED_TARGET libjpeg)
+  endif()
+  if(NOT JPEG_FOUND)
+    message(STATUS "libjpeg not found (apt: libjpeg-dev): building without the V4L2 camera")
+    set(MOBTURRET_ENABLE_V4L2 OFF)
+  endif()
+endif()
+
 if(MOBTURRET_ENABLE_RTC)
   # libdatachannel: a small, provider-agnostic WebRTC stack (MPL-2.0). Its
   # PeerConnection is independent of any signalling provider, so the

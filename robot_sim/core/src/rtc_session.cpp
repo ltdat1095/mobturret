@@ -8,6 +8,7 @@
 #include <spdlog/spdlog.h>
 
 #include <atomic>
+#include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <random>
@@ -50,6 +51,14 @@ class WebRtcSession final : public RtcSession {
   void enable_video(bool on) override { video_enabled_ = on; }
 
   void start() override {
+    // RTC_LOG=verbose|debug|info|warning: libdatachannel's own log (ICE / DTLS / SCTP), for bring-up.
+    if (const char* lv = std::getenv("RTC_LOG")) {
+      const std::string l = lv;
+      rtc::InitLogger(l == "verbose" ? rtc::LogLevel::Verbose
+                      : l == "debug" ? rtc::LogLevel::Debug
+                      : l == "info"  ? rtc::LogLevel::Info
+                                     : rtc::LogLevel::Warning);
+    }
     peer_ = std::make_shared<rtc::PeerConnection>(rtc::Configuration{});
     peer_->onLocalDescription([this](rtc::Description d) {
       json m;

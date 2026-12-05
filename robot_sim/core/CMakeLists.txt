@@ -13,6 +13,7 @@ add_library(mobturret_core
   src/rtc_bridge.cpp
   src/h264_encoder.cpp
   src/video_streamer.cpp
+  src/v4l2_camera.cpp
 )
 target_include_directories(mobturret_core PUBLIC include)
 target_link_libraries(mobturret_core
@@ -29,4 +30,9 @@ endif()
 if(MOBTURRET_ENABLE_VIDEO)
   target_compile_definitions(mobturret_core PUBLIC MOBTURRET_ENABLE_VIDEO)
   target_link_libraries(mobturret_core PRIVATE PkgConfig::X264)
+endif()
+
+if(MOBTURRET_ENABLE_V4L2)
+  target_compile_definitions(mobturret_core PUBLIC MOBTURRET_ENABLE_V4L2)
+  target_link_libraries(mobturret_core PRIVATE PkgConfig::JPEG)
 endif()

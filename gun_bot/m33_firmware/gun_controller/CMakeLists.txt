@@ -7,6 +7,7 @@ project(threads)
 target_sources(app PRIVATE src/main.cpp
                          PRIVATE src/rpmsg_hello.c
                          PRIVATE src/ipc.c
+                         PRIVATE src/npu.c
                          PRIVATE src/servo/SCS.cpp
                          PRIVATE src/servo/SCSerial.cpp
                          PRIVATE src/servo/SCSCL.cpp)

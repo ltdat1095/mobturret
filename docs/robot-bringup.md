@@ -53,6 +53,40 @@ webapp (Flutter web) ─WebRTC "control" aim (20 Hz)─▶ A55: robot_sim --back
 Rebuild/redeploy the A55 side after code changes: see
 `gun_bot_controller/CLAUDE.md` § Real turret from the app.
 
+## Camera and NPU (2026-12-05)
+
+- **Camera:** Orbbec Astra Pro HD (UVC `2bc5:0501`, `/dev/video0`; the depth
+  sensor `2bc5:0403` has no driver). **720p30 MJPEG is its maximum** (no
+  1080p). `robot_sim --camera /dev/video0` (`core/v4l2_camera.cpp`) decodes
+  MJPEG with libjpeg → I420 → x264 → the WebRTC track; `run_robot.sh` uses
+  `--video-fps 15 --video-kbps 1500`. There is no hardware H.264 encoder on
+  the i.MX93: gst x264 ultrafast did ~18 fps at 720p (pipeline measurement).
+- **Camera stream verified (2026-12-05)** with headless Chrome as viewer
+  (`gun_bot_controller/tools/camera_check/`): data channels open, 107 frames
+  of 1280x720 decoded, robot logs `video: streaming 1280x720 @ 15 fps`.
+- **NPU (Ethos-U65) runs inside the turret firmware (merged 2026-12-05).**
+  Linux's `ethosu` driver normally boots NXP's `ethosu_firmware` on the M33.
+  Our firmware now announces the same RPMsg channel
+  `rpmsg-ethosu-channel` (`src/npu.c`, `src/npu_proto.h`, Zephyr Ethos-U core
+  driver, `arm,ethos-u` node in the overlay) and serves the kernel protocol
+  v0.2.0: ping, version, capabilities, power, cancel and raw command-stream
+  (`OP`) inferences, which is what the i.MX delegate sends. `/dev/ethosu0`
+  appears with the turret firmware running; no stop/swap needed. Not supported:
+  `MODEL` (whole .tflite) inferences and network-info (replies an error).
+  **Do not load `ethosu_firmware` over it** (remoteproc refuses; harmless).
+- Test: `gun_bot_controller/npu/` (`make_test_model.py` → Vela 3.12.0,
+  `--accelerator-config ethos-u65-256 --config vela.ini --system-config
+  Ethos_U65_High_End --memory-mode Shared_Sram`; `npu_infer.py` runs it with
+  `libethosu_delegate.so`). Result: 1/1 node delegated, NPU 0.19 ms vs CPU
+  0.69 ms, logits within 1 int8 step. Userspace came from bitbake
+  (`tensorflow-lite`, `tensorflow-lite-ethosu-delegate`, `ethos-u-driver-stack`,
+  `ethos-u-firmware`) and was copied to the running board; it is **not in the
+  image yet** (a reflash loses it).
+- Verified with the turret firmware running: `npu_infer.py` NPU 0.20 ms vs CPU
+  0.67 ms, selftest unchanged. Cost: +~30 KB flash, ~4 KB NPU thread stack.
+- With the servo supply off (2026-12-05) the M33 selftest is 16/17 by design:
+  no servo answers, so there is no `SERVO_DIAG`. Power the servo for 17/17.
+
 ## Safety rules that still apply
 
 - `gun_bot/SERVO_SETUP.md` §0 envelope: one step = high byte `0x0A`

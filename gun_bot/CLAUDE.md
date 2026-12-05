@@ -120,6 +120,7 @@ in [`./INIT_SOURCE_PROBLEM.md`](./INIT_SOURCE_PROBLEM.md) § 2.1 and
 | `m33_firmware/gun_controller/src/main.cpp` | Clock-root SYS_INIT (PRE_KERNEL_1 prio 0) for LPUART2/3 + MU1; the **servo thread** (sole owner of LPUART3): PING scan, read-only pre-flight + 1 Hz `SERVO_DIAG`, `SERVO_JOG` and `SET_RATE` motion inside the `SERVO_SETUP.md` §0 envelope. |
 | `m33_firmware/gun_controller/src/ipc.{c,h}` | IPC.md frame layer: CRC, seq, handlers (PING/MODE/CONFIG/ESTOP/HEARTBEAT/JOG/SET_RATE), host watchdog → SAFE. |
 | `m33_firmware/gun_controller/src/rpmsg_hello.c` | OpenAMP remote bring-up (resource table, MU1, vrings), `turret-ctrl` endpoint, 1 Hz `ipc_tick()`. |
+| `m33_firmware/gun_controller/src/npu.{c,h}`, `npu_proto.h` | Ethos-U65 service: second RPMsg endpoint `rpmsg-ethosu-channel` speaking the Linux `ethosu` driver protocol, so the NPU works next to the turret. |
 | `m33_firmware/gun_controller/src/servo/` | SCSCL / SCS / SCSerial / SMS_STS protocol library for the SC15 servos. |
 | `m33_firmware/gun_controller/boards/imx93_evk_mimx9352_m33.overlay` | LPUART3 servo bus (GPIO_IO14 TX / IO15 RX, 1 Mbaud) + the RPMsg map: MU1 side A ch 1, rsc table 0x2001e000, shm 0xa4000000, DTCM 120 KB (`RPMSG.md` §1). |
 | `m33_firmware/gun_controller/prj.conf` | Serial/LPUART + OpenAMP remote (`OPENAMP_RSC_TABLE`, `COPY_RSC_TABLE`, `MBOX_NXP_IMX_MU`) — see `RPMSG.md` §4. |

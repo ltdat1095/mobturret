@@ -22,6 +22,7 @@ struct Options {
   bool video = true;                      // --video
   int video_fps = 30;
   int video_kbps = 1500;
+  std::string camera;                     // --camera /dev/video0: real V4L2 camera (1280x720 MJPEG) instead of the sim view
   // Simulated tank arena (needs --rtc): sim/arena/world in, input/fire out.
   bool arena = false;                     // --arena
   std::string backend = "sim";            // --backend sim|rpmsg (rpmsg = real M33 turret)

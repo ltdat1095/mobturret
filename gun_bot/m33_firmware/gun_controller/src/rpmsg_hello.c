@@ -37,6 +37,7 @@
 #include <string.h>
 
 #include "ipc.h"
+#include "npu.h"
 
 #define SHM_START_ADDR DT_REG_ADDR(DT_CHOSEN(zephyr_ipc_shm))
 #define SHM_SIZE       DT_REG_SIZE(DT_CHOSEN(zephyr_ipc_shm))
@@ -65,6 +66,8 @@ static void *rsc_table;
 static struct rpmsg_device *rpdev;
 
 static struct rpmsg_endpoint ctrl_ept;
+static struct rpmsg_endpoint npu_ept;
+static K_MUTEX_DEFINE(tx_lock); /* ctrl (servo thread, tick) and NPU thread both send */
 
 static K_SEM_DEFINE(kick_sem, 0, 1);
 
@@ -98,7 +101,30 @@ static int ctrl_rx_cb(struct rpmsg_endpoint *ept, void *data, size_t len,
 
 int ipc_transport_send(const uint8_t *buf, size_t len)
 {
-	return rpmsg_send(&ctrl_ept, buf, (int)len);
+	k_mutex_lock(&tx_lock, K_FOREVER);
+	int r = rpmsg_send(&ctrl_ept, buf, (int)len);
+
+	k_mutex_unlock(&tx_lock);
+	return r;
+}
+
+int npu_transport_send(const uint8_t *buf, size_t len)
+{
+	k_mutex_lock(&tx_lock, K_FOREVER);
+	int r = rpmsg_send(&npu_ept, buf, (int)len);
+
+	k_mutex_unlock(&tx_lock);
+	return r;
+}
+
+static int npu_rx_cb(struct rpmsg_endpoint *ept, void *data, size_t len,
+		     uint32_t src, void *priv)
+{
+	ARG_UNUSED(ept);
+	ARG_UNUSED(src);
+	ARG_UNUSED(priv);
+	npu_on_rx((const uint8_t *)data, len);
+	return RPMSG_SUCCESS;
 }
 
 static void ctrl_unbind_cb(struct rpmsg_endpoint *ept)
@@ -219,6 +245,11 @@ static void rpmsg_mng_task(void *a, void *b, void *c)
 	printk("[rpmsg] LINK UP: endpoint " CTRL_EPT_NAME " addr=0x%x\n",
 	       (unsigned)ctrl_ept.addr);
 	ipc_link_up();
+	if (npu_init() == 0) {
+		ret = rpmsg_create_ept(&npu_ept, rpdev, NPU_EPT_NAME, RPMSG_ADDR_ANY,
+				       RPMSG_ADDR_ANY, npu_rx_cb, NULL);
+		printk("[rpmsg] endpoint " NPU_EPT_NAME " %s (%d)\n", ret ? "FAILED" : "up", ret);
+	}
 
 	uint32_t next_tick = k_uptime_get_32() + 1000U;
 

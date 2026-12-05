@@ -49,6 +49,9 @@ void add_options(CLI::App& app, Options& o) {
       ->envname("VIDEO_FPS")->check(CLI::Range(1, 60))->capture_default_str();
   app.add_option("--video-kbps", o.video_kbps, "Video bitrate (kbit/s)")
       ->envname("VIDEO_KBPS")->check(CLI::Range(100, 20000))->capture_default_str();
+  app.add_option("--camera", o.camera,
+                 "Real turret camera (V4L2 UVC device, 1280x720 MJPEG), e.g. /dev/video0; default = sim view")
+      ->envname("CAMERA_DEVICE");
   app.add_option("--backend", o.backend,
                  "Turret hardware: sim (SimTurret) or rpmsg (real FRDM-iMX93 M33 over RPMsg, run as root)")
       ->check(CLI::IsMember({"sim", "rpmsg"}))->envname("TURRET_BACKEND")->capture_default_str();

@@ -63,3 +63,18 @@
 		zephyr,ipc_rsc_table = &rsc_table;
 	};
 };
+
+/* Ethos-U65 NPU (MLMIX). Driven from the M33; Linux's ethosu driver reaches it
+ * through the RPMsg channel "rpmsg-ethosu-channel" (src/npu.c). Base and IRQ
+ * from MIMX9352_cm33_COMMON.h (NPU_BASE 0x4A900000, ML_IRQn 178). The kernel's
+ * own `ethosu` node (A55 DTB) only holds the power domain + memory region. */
+/ {
+	soc {
+		npu: npu@4a900000 {
+			compatible = "arm,ethos-u";
+			reg = <0x4a900000 0x1000>;
+			interrupts = <178 2>;
+			status = "okay";
+		};
+	};
+};

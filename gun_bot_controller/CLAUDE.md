@@ -211,7 +211,7 @@ ssh root@<board> 'date -u -s @'$(date -u +%s)   # no NTP in the image yet: lease
 ssh root@<board> 'BROKER_URL=tcp://<laptop-ip>:<port> nohup /opt/mobturret/bin/run_robot.sh > /tmp/robot.log 2>&1 &'
 ```
 
-Gaps: no camera (video off), no trigger (`fire` → REFUSED), yaw only
+Gaps: camera via `--camera /dev/video0` (720p, see `../docs/robot-bringup.md`), no trigger (`fire` → REFUSED), yaw only
 (one servo), no NTP, not a systemd service yet.
 
 ## Open questions still to settle
